@@ -35,6 +35,24 @@ function rememberBase(base) {
   }
 }
 
+function firstFulfilled(promises) {
+  return new Promise((resolve, reject) => {
+    let remaining = promises.length;
+    if (!remaining) {
+      reject(new Error("no sources"));
+      return;
+    }
+    let firstError = null;
+    for (const promise of promises) {
+      Promise.resolve(promise).then(resolve, (error) => {
+        if (!firstError) firstError = error;
+        remaining -= 1;
+        if (remaining === 0) reject(firstError);
+      });
+    }
+  });
+}
+
 async function mempoolJson(path, ms) {
   if (mempoolBase) {
     try {
@@ -43,7 +61,7 @@ async function mempoolJson(path, ms) {
       mempoolBase = "";
     }
   }
-  const winner = await Promise.any(MEMPOOLS.map(async (base) => {
+  const winner = await firstFulfilled(MEMPOOLS.map(async (base) => {
     const value = await getJson(`${base}${path}`, ms);
     return { base, value };
   }));
@@ -59,7 +77,7 @@ async function mempoolText(path, ms) {
       mempoolBase = "";
     }
   }
-  const winner = await Promise.any(MEMPOOLS.map(async (base) => {
+  const winner = await firstFulfilled(MEMPOOLS.map(async (base) => {
     const value = await getText(`${base}${path}`, ms);
     return { base, value };
   }));
@@ -1180,11 +1198,18 @@ let tipBusy = false;
 
 async function recentBlocks() {
   try {
-    return await mempoolJson("/v1/blocks", 20000);
+    const blocks = await mempoolJson("/v1/blocks", 20000);
+    if (Array.isArray(blocks) && blocks.length) return blocks;
   } catch {
-    const rows = await getJson(`${BLOCKSTREAM}/blocks`, 20000);
-    return Array.isArray(rows) ? rows.map((block) => ({ ...block, extras: block.extras || {} })) : [];
+    // fall through to blockstream
   }
+  try {
+    const rows = await getJson(`${BLOCKSTREAM}/blocks`, 20000);
+    if (Array.isArray(rows) && rows.length) return rows.map((block) => ({ ...block, extras: block.extras || {} }));
+  } catch {
+    // fall through to the last known blocks
+  }
+  return latestBlocks;
 }
 
 async function mempoolBlocks() {
