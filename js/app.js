@@ -1,5 +1,56 @@
 import { figureBits, glyphSvg } from "./glyph.js?v=10";
 
+const MEMPOOLS = [
+  "https://mempool.space/api",
+  "https://mempool.emzy.de/api",
+  "https://mempool.ninja/api",
+];
+const BLOCKSTREAM = "https://blockstream.info/api";
+
+async function getJson(url, ms) {
+  const response = await fetch(url, { signal: AbortSignal.timeout(ms) });
+  if (!response.ok) throw new Error(url);
+  return response.json();
+}
+
+async function getText(url, ms) {
+  const response = await fetch(url, { signal: AbortSignal.timeout(ms) });
+  if (!response.ok) throw new Error(url);
+  return response.text();
+}
+
+let mempoolAt = 0;
+
+async function mempoolJson(path, ms) {
+  let last;
+  for (let step = 0; step < MEMPOOLS.length; step += 1) {
+    const index = (mempoolAt + step) % MEMPOOLS.length;
+    try {
+      const value = await getJson(`${MEMPOOLS[index]}${path}`, ms);
+      mempoolAt = index;
+      return value;
+    } catch (error) {
+      last = error;
+    }
+  }
+  throw last || new Error(path);
+}
+
+async function mempoolText(path, ms) {
+  let last;
+  for (let step = 0; step < MEMPOOLS.length; step += 1) {
+    const index = (mempoolAt + step) % MEMPOOLS.length;
+    try {
+      const value = await getText(`${MEMPOOLS[index]}${path}`, ms);
+      mempoolAt = index;
+      return value;
+    } catch (error) {
+      last = error;
+    }
+  }
+  throw last || new Error(path);
+}
+
 const madeEl = document.querySelector("#made");
 const findForm = document.querySelector("#find-form");
 const findInput = document.querySelector("#find");
@@ -32,13 +83,13 @@ function halvingText(height) {
 }
 
 async function blockByHeight(height) {
-  const signal = AbortSignal.timeout(20000);
-  const hashResponse = await fetch(`https://mempool.space/api/block-height/${height}`, { signal });
-  if (!hashResponse.ok) throw new Error("altezza");
-  const hash = (await hashResponse.text()).trim();
-  const blockResponse = await fetch(`https://mempool.space/api/block/${hash}`, { signal });
-  if (!blockResponse.ok) throw new Error("blocco");
-  return blockResponse.json();
+  try {
+    const hash = (await mempoolText(`/block-height/${height}`, 20000)).trim();
+    return await mempoolJson(`/block/${hash}`, 20000);
+  } catch {
+    const hash = (await getText(`${BLOCKSTREAM}/block-height/${height}`, 20000)).trim();
+    return await getJson(`${BLOCKSTREAM}/block/${hash}`, 20000);
+  }
 }
 
 function shortId(id) {
@@ -113,12 +164,7 @@ const confirmedTimes = new Map();
 
 async function confirmedClock(height) {
   if (confirmedTimes.has(height)) return confirmedTimes.get(height);
-  const hashResponse = await fetch(`https://mempool.space/api/block-height/${height}`, { signal: AbortSignal.timeout(20000) });
-  if (!hashResponse.ok) throw new Error("height");
-  const hash = (await hashResponse.text()).trim();
-  const blockResponse = await fetch(`https://mempool.space/api/block/${encodeURIComponent(hash)}`, { signal: AbortSignal.timeout(20000) });
-  if (!blockResponse.ok) throw new Error("block");
-  const body = await blockResponse.json();
+  const body = await blockByHeight(height);
   const clock = blockClock(body.timestamp);
   confirmedTimes.set(height, clock);
   return clock;
@@ -760,9 +806,7 @@ async function drawFreePictures(rows, draw) {
     for (let guard = 0; guard < 4 && missing().length && draw === freeDraw; guard += 1) {
       const height = Math.max(...missing());
       try {
-        const response = await fetch(`https://mempool.space/api/v1/blocks/${height}`, { signal: AbortSignal.timeout(20000) });
-        if (!response.ok) throw new Error("blocks");
-        const blocks = await response.json();
+        const blocks = await mempoolJson(`/v1/blocks/${height}`, 20000);
         if (Array.isArray(blocks)) for (const block of blocks) storeFreeBlock(block);
       } catch {
         try {
@@ -1113,17 +1157,29 @@ let seenTip = 0;
 let gateCentered = false;
 let tipBusy = false;
 
+async function recentBlocks() {
+  try {
+    return await mempoolJson("/v1/blocks", 20000);
+  } catch {
+    const rows = await getJson(`${BLOCKSTREAM}/blocks`, 20000);
+    return Array.isArray(rows) ? rows.map((block) => ({ ...block, extras: block.extras || {} })) : [];
+  }
+}
+
+async function mempoolBlocks() {
+  try {
+    return await mempoolJson("/v1/fees/mempool-blocks", 20000);
+  } catch {
+    return [];
+  }
+}
+
 async function paintTip() {
   if (tipBusy) return;
   tipBusy = true;
   try {
-    const [blockResponse, pendingResponse] = await Promise.all([
-      fetch("https://mempool.space/api/v1/blocks", { signal: AbortSignal.timeout(20000) }),
-      fetch("https://mempool.space/api/v1/fees/mempool-blocks", { signal: AbortSignal.timeout(20000) }),
-    ]);
-    if (!blockResponse.ok || !pendingResponse.ok) throw new Error("blocks");
-    latestBlocks = await blockResponse.json();
-    const pending = await pendingResponse.json();
+    const [blocks, pending] = await Promise.all([recentBlocks(), mempoolBlocks()]);
+    latestBlocks = blocks;
     const tip = latestBlocks[0]?.height;
     liveEl.textContent = tip ? `latest block ${Number(tip).toLocaleString("en-US")}` : "blocks unreachable";
     paintChain(latestBlocks, Array.isArray(pending) ? pending : []);
@@ -1165,9 +1221,24 @@ let feesReady = false;
 
 async function reloadFees() {
   try {
-    const response = await fetch("https://mempool.space/api/v1/fees/recommended", { signal: AbortSignal.timeout(8000) });
-    if (!response.ok) throw new Error("fees");
-    const fees = await response.json();
+    let fees;
+    try {
+      fees = await mempoolJson("/v1/fees/recommended", 8000);
+    } catch {
+      const estimates = await getJson(`${BLOCKSTREAM}/fee-estimates`, 8000);
+      const pick = (...targets) => {
+        for (const target of targets) {
+          const value = Number(estimates[target]);
+          if (Number.isFinite(value)) return value;
+        }
+        return NaN;
+      };
+      fees = {
+        fastestFee: pick("1", "2"),
+        halfHourFee: pick("3", "2"),
+        hourFee: pick("6", "3"),
+      };
+    }
     feesEl.innerHTML = [
       feeLine(fees.fastestFee, "next"),
       feeLine(fees.halfHourFee, "30m"),
@@ -1185,15 +1256,87 @@ async function refreshFree() {
   renderFree();
 }
 
+const LIVE_URLS = [
+  "wss://mempool.space/api/v1/ws",
+  "wss://mempool.emzy.de/api/v1/ws",
+  "wss://mempool.ninja/api/v1/ws",
+];
+let liveSocket = null;
+let liveRetry = 0;
+let liveTimer = 0;
+let liveAt = 0;
+let liveUrlAt = 0;
+
+function liveRefresh() {
+  const now = Date.now();
+  if (now - liveAt < 2000) return;
+  liveAt = now;
+  paintTip();
+}
+
+function scheduleLive() {
+  clearTimeout(liveTimer);
+  const delay = Math.min(30000, 1000 * 2 ** Math.min(liveRetry, 5));
+  liveTimer = setTimeout(connectLive, delay);
+}
+
+function connectLive() {
+  if (typeof WebSocket === "undefined" || liveSocket) return;
+  let socket;
+  try {
+    socket = new WebSocket(LIVE_URLS[liveUrlAt]);
+  } catch {
+    liveUrlAt = (liveUrlAt + 1) % LIVE_URLS.length;
+    liveRetry += 1;
+    scheduleLive();
+    return;
+  }
+  liveSocket = socket;
+  socket.addEventListener("open", () => {
+    liveRetry = 0;
+    try {
+      socket.send(JSON.stringify({ action: "want", data: ["blocks", "mempool-blocks"] }));
+    } catch {
+      // The poll still keeps the page current.
+    }
+  });
+  socket.addEventListener("message", (event) => {
+    let data;
+    try {
+      data = JSON.parse(event.data);
+    } catch {
+      return;
+    }
+    if (!data) return;
+    const pushed = Array.isArray(data.blocks) ? data.blocks[0] : data.block;
+    const tip = Number(pushed?.height) || 0;
+    if (tip > seenTip) liveRefresh();
+  });
+  socket.addEventListener("close", () => {
+    if (liveSocket === socket) liveSocket = null;
+    liveUrlAt = (liveUrlAt + 1) % LIVE_URLS.length;
+    liveRetry += 1;
+    scheduleLive();
+  });
+  socket.addEventListener("error", () => {
+    try {
+      socket.close();
+    } catch {
+      // The close handler schedules the next try.
+    }
+  });
+}
+
 reloadSeals();
 loadPending();
 paintTip();
 reloadFees();
+connectLive();
 setInterval(paintTip, 20000);
 setInterval(() => {
   if (shownBlock) paintShown(shownBlock);
 }, 20000);
-setInterval(refreshFree, 5000);
+setInterval(refreshFree, 3000);
 setInterval(reloadFees, 20000);
 window.addEventListener("resize", centerGate);
 
