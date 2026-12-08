@@ -41,3 +41,13 @@ repo first, then run `./deploy-prod.sh`.
 
 Both scripts use the SSH host `pepeshib-vps` (override with `SEAL_HOST`). No
 password: the `id_ed25519_hetzner` key is used.
+
+## Git remote
+
+Both repos push over SSH with the `github-sealprotocol` alias (key
+`~/.ssh/id_ed25519_sealprotocol`, GitHub account `sealprotocol`):
+
+- `seal` → `git@github-sealprotocol:sealprotocol/seal.git`
+- `melt` → `git@github-sealprotocol:sealprotocol/melt.git`
+
+No token is needed for `git push`.
