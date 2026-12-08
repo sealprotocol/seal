@@ -1121,11 +1121,6 @@ function paintChain(blocks, pending) {
   });
 }
 
-function paintWaiting(pending) {
-  const lane = chainEl.querySelector(".lane.waiting");
-  if (lane) lane.innerHTML = waitingBlocks(pending);
-}
-
 function centerGate() {
   const gate = chainEl.querySelector(".gate");
   if (!gate) return;
@@ -1164,23 +1159,16 @@ let tipBusy = false;
 
 async function recentBlocks() {
   try {
-    const blocks = await mempoolJson("/v1/blocks", 6000);
-    if (Array.isArray(blocks) && blocks.length) return blocks;
+    return await mempoolJson("/v1/blocks", 20000);
   } catch {
-    // fall through to blockstream
+    const rows = await getJson(`${BLOCKSTREAM}/blocks`, 20000);
+    return Array.isArray(rows) ? rows.map((block) => ({ ...block, extras: block.extras || {} })) : [];
   }
-  try {
-    const rows = await getJson(`${BLOCKSTREAM}/blocks`, 6000);
-    if (Array.isArray(rows) && rows.length) return rows.map((block) => ({ ...block, extras: block.extras || {} }));
-  } catch {
-    // fall through to the last known blocks
-  }
-  return latestBlocks;
 }
 
 async function mempoolBlocks() {
   try {
-    return await mempoolJson("/v1/fees/mempool-blocks", 6000);
+    return await mempoolJson("/v1/fees/mempool-blocks", 20000);
   } catch {
     return [];
   }
@@ -1190,16 +1178,12 @@ async function paintTip() {
   if (tipBusy) return;
   tipBusy = true;
   try {
-    const blocks = await recentBlocks();
+    const [blocks, pending] = await Promise.all([recentBlocks(), mempoolBlocks()]);
     latestBlocks = blocks;
     const tip = latestBlocks[0]?.height;
     liveEl.textContent = tip ? `latest block ${Number(tip).toLocaleString("en-US")}` : "blocks unreachable";
-    paintChain(latestBlocks, []);
+    paintChain(latestBlocks, Array.isArray(pending) ? pending : []);
     renderFree();
-    mempoolBlocks().then((pending) => {
-      const waiting = Array.isArray(pending) ? pending : [];
-      if (waiting.length) paintWaiting(waiting);
-    }).catch(() => {});
   } catch {
     if (!latestBlocks.length) liveEl.textContent = "blocks unreachable";
   } finally {
