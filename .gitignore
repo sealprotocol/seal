@@ -22,3 +22,6 @@ __pycache__/
 
 integrators/melt/
 AGENTS.md
+DEPLOY.md
+deploy-dev.sh
+deploy-prod.sh
