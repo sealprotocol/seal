@@ -19,36 +19,56 @@ async function getText(url, ms) {
   return response.text();
 }
 
-let mempoolAt = 0;
+let mempoolBase = "";
+
+function firstFulfilled(promises) {
+  return new Promise((resolve, reject) => {
+    let remaining = promises.length;
+    if (!remaining) {
+      reject(new Error("no sources"));
+      return;
+    }
+    let firstError = null;
+    for (const promise of promises) {
+      Promise.resolve(promise).then(resolve, (error) => {
+        if (!firstError) firstError = error;
+        remaining -= 1;
+        if (remaining === 0) reject(firstError);
+      });
+    }
+  });
+}
 
 async function mempoolJson(path, ms) {
-  let last;
-  for (let step = 0; step < MEMPOOLS.length; step += 1) {
-    const index = (mempoolAt + step) % MEMPOOLS.length;
+  if (mempoolBase) {
     try {
-      const value = await getJson(`${MEMPOOLS[index]}${path}`, ms);
-      mempoolAt = index;
-      return value;
-    } catch (error) {
-      last = error;
+      return await getJson(`${mempoolBase}${path}`, ms);
+    } catch {
+      mempoolBase = "";
     }
   }
-  throw last || new Error(path);
+  const winner = await firstFulfilled(MEMPOOLS.map(async (base) => {
+    const value = await getJson(`${base}${path}`, ms);
+    return { base, value };
+  }));
+  mempoolBase = winner.base;
+  return winner.value;
 }
 
 async function mempoolText(path, ms) {
-  let last;
-  for (let step = 0; step < MEMPOOLS.length; step += 1) {
-    const index = (mempoolAt + step) % MEMPOOLS.length;
+  if (mempoolBase) {
     try {
-      const value = await getText(`${MEMPOOLS[index]}${path}`, ms);
-      mempoolAt = index;
-      return value;
-    } catch (error) {
-      last = error;
+      return await getText(`${mempoolBase}${path}`, ms);
+    } catch {
+      mempoolBase = "";
     }
   }
-  throw last || new Error(path);
+  const winner = await firstFulfilled(MEMPOOLS.map(async (base) => {
+    const value = await getText(`${base}${path}`, ms);
+    return { base, value };
+  }));
+  mempoolBase = winner.base;
+  return winner.value;
 }
 
 const madeEl = document.querySelector("#made");
@@ -1121,6 +1141,11 @@ function paintChain(blocks, pending) {
   });
 }
 
+function paintWaiting(pending) {
+  const lane = chainEl.querySelector(".lane.waiting");
+  if (lane) lane.innerHTML = waitingBlocks(pending);
+}
+
 function centerGate() {
   const gate = chainEl.querySelector(".gate");
   if (!gate) return;
@@ -1178,12 +1203,16 @@ async function paintTip() {
   if (tipBusy) return;
   tipBusy = true;
   try {
-    const [blocks, pending] = await Promise.all([recentBlocks(), mempoolBlocks()]);
+    const blocks = await recentBlocks();
     latestBlocks = blocks;
     const tip = latestBlocks[0]?.height;
     liveEl.textContent = tip ? `latest block ${Number(tip).toLocaleString("en-US")}` : "blocks unreachable";
-    paintChain(latestBlocks, Array.isArray(pending) ? pending : []);
+    paintChain(latestBlocks, []);
     renderFree();
+    mempoolBlocks().then((pending) => {
+      const waiting = Array.isArray(pending) ? pending : [];
+      if (waiting.length) paintWaiting(waiting);
+    }).catch(() => {});
   } catch {
     if (!latestBlocks.length) liveEl.textContent = "blocks unreachable";
   } finally {
