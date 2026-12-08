@@ -1191,7 +1191,10 @@ async function paintTip() {
     renderFree();
     mempoolBlocks().then((pending) => {
       const waiting = Array.isArray(pending) ? pending : [];
-      if (waiting.length) paintWaiting(waiting);
+      if (waiting.length) {
+        paintWaiting(waiting);
+        requestAnimationFrame(centerGate);
+      }
     }).catch(() => {});
   } catch {
     if (!latestBlocks.length) liveEl.textContent = "blocks unreachable";
