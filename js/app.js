@@ -19,70 +19,36 @@ async function getText(url, ms) {
   return response.text();
 }
 
-let mempoolBase = "";
-try {
-  mempoolBase = localStorage.getItem("seal-mempool-base") || "";
-} catch {
-  mempoolBase = "";
-}
-
-function rememberBase(base) {
-  mempoolBase = base;
-  try {
-    localStorage.setItem("seal-mempool-base", base);
-  } catch {
-    // Storage may be unavailable; the in-memory value still works.
-  }
-}
-
-function firstFulfilled(promises) {
-  return new Promise((resolve, reject) => {
-    let remaining = promises.length;
-    if (!remaining) {
-      reject(new Error("no sources"));
-      return;
-    }
-    let firstError = null;
-    for (const promise of promises) {
-      Promise.resolve(promise).then(resolve, (error) => {
-        if (!firstError) firstError = error;
-        remaining -= 1;
-        if (remaining === 0) reject(firstError);
-      });
-    }
-  });
-}
+let mempoolAt = 0;
 
 async function mempoolJson(path, ms) {
-  if (mempoolBase) {
+  let last;
+  for (let step = 0; step < MEMPOOLS.length; step += 1) {
+    const index = (mempoolAt + step) % MEMPOOLS.length;
     try {
-      return await getJson(`${mempoolBase}${path}`, Math.min(ms, 6000));
-    } catch {
-      mempoolBase = "";
+      const value = await getJson(`${MEMPOOLS[index]}${path}`, ms);
+      mempoolAt = index;
+      return value;
+    } catch (error) {
+      last = error;
     }
   }
-  const winner = await firstFulfilled(MEMPOOLS.map(async (base) => {
-    const value = await getJson(`${base}${path}`, ms);
-    return { base, value };
-  }));
-  rememberBase(winner.base);
-  return winner.value;
+  throw last || new Error(path);
 }
 
 async function mempoolText(path, ms) {
-  if (mempoolBase) {
+  let last;
+  for (let step = 0; step < MEMPOOLS.length; step += 1) {
+    const index = (mempoolAt + step) % MEMPOOLS.length;
     try {
-      return await getText(`${mempoolBase}${path}`, Math.min(ms, 6000));
-    } catch {
-      mempoolBase = "";
+      const value = await getText(`${MEMPOOLS[index]}${path}`, ms);
+      mempoolAt = index;
+      return value;
+    } catch (error) {
+      last = error;
     }
   }
-  const winner = await firstFulfilled(MEMPOOLS.map(async (base) => {
-    const value = await getText(`${base}${path}`, ms);
-    return { base, value };
-  }));
-  rememberBase(winner.base);
-  return winner.value;
+  throw last || new Error(path);
 }
 
 const madeEl = document.querySelector("#made");
@@ -1198,13 +1164,13 @@ let tipBusy = false;
 
 async function recentBlocks() {
   try {
-    const blocks = await mempoolJson("/v1/blocks", 20000);
+    const blocks = await mempoolJson("/v1/blocks", 6000);
     if (Array.isArray(blocks) && blocks.length) return blocks;
   } catch {
     // fall through to blockstream
   }
   try {
-    const rows = await getJson(`${BLOCKSTREAM}/blocks`, 20000);
+    const rows = await getJson(`${BLOCKSTREAM}/blocks`, 6000);
     if (Array.isArray(rows) && rows.length) return rows.map((block) => ({ ...block, extras: block.extras || {} }));
   } catch {
     // fall through to the last known blocks
@@ -1214,7 +1180,7 @@ async function recentBlocks() {
 
 async function mempoolBlocks() {
   try {
-    return await mempoolJson("/v1/fees/mempool-blocks", 20000);
+    return await mempoolJson("/v1/fees/mempool-blocks", 6000);
   } catch {
     return [];
   }
