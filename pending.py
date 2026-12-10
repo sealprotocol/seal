@@ -18,6 +18,7 @@ ROOT = Path(__file__).resolve().parent
 PENDING = Path(os.environ.get("SEAL_PENDING", ROOT / "pending.json"))
 MEMPOOL = "https://mempool.space/api"
 UNISAT = "https://open-api.unisat.io"
+ORD = "https://ordinals.com"
 TOKEN = os.environ.get("SEAL_UNISAT_TOKEN", "").strip()
 TEXT = re.compile(r"^(0|[1-9][0-9]*)\.seal\n?$")
 TXID = re.compile(r"^[0-9a-f]{64}$")
@@ -230,12 +231,25 @@ def inspect(txid, tip):
     return rows
 
 
+def event_body(item):
+    inscription_id = item.get("inscriptionId")
+    if not isinstance(inscription_id, str) or not inscription_id:
+        return None
+    try:
+        return fetch(f"{ORD}/content/{inscription_id}", timeout=15).decode("utf-8", "replace")
+    except RuntimeError:
+        return None
+
+
 def seal_from_event(item, tip):
     if not isinstance(item, dict) or item.get("isTransfer"):
         return None
     if not str(item.get("contentType") or "").startswith("text/plain"):
         return None
     body = item.get("contentBody")
+    if not isinstance(body, str) or not body:
+        # UniSat removed contentBody (Dec 16 2026): fetch it by inscription id.
+        body = event_body(item)
     if not isinstance(body, str):
         return None
     body = body.replace("\r\n", "\n").replace("\r", "\n")
@@ -273,10 +287,10 @@ def unisat_seals(tip, now, last):
     if not TOKEN or tip is None or now - last < UNISAT_PAUSE:
         return None, last
     try:
-        # Mempool rows sit at the high end. One count, then the newest page.
-        first = unisat_page(tip + 1, 0, 1)
+        # Mempool events require start=4194303 (UniSat change, Dec 16 2026).
+        first = unisat_page(4194303, 0, 1)
         total = int(first.get("total") or 0)
-        detail = list(unisat_page(tip + 1, max(0, total - 500), 500).get("detail") or [])
+        detail = list(unisat_page(4194303, max(0, total - 500), 500).get("detail") or [])
     except (RuntimeError, ValueError, TypeError, json.JSONDecodeError) as error:
         print(f"unisat {error}", flush=True)
         return None, now
