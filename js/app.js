@@ -1903,17 +1903,14 @@ function paintChain(blocks, pending) {
   const firstPaint = seenTip === 0;
   const arrived = !firstPaint && tip > seenTip;
   if (tip) seenTip = tip;
-  // The newest block pulses continuously, including on a fresh page load.
-  if (tip && (firstPaint || arrived)) pulsingHeight = tip;
   const waiting = waitingBlocks(pending);
   const mined = blocks.slice(0, 6).map((block, index) => {
     const fresh = arrived && index === 0;
-    const pulsing = !fresh && Number(block.height) === pulsingHeight;
+    // Every mined block breathes. The delay staggers them into a wave so they
+    // do not pulse in lockstep; the fresh one assembles first, then joins.
     const picture = fresh
       ? `<span class="chain-glyph" data-entropy-height="${block.height}">${glyphImage(block)}</span>`
-      : pulsing
-        ? `<span class="chain-glyph wow">${glyphImage(block)}</span>`
-        : glyphImage(block);
+      : `<span class="chain-glyph wow" style="animation-delay:${(index * 0.35).toFixed(2)}s">${glyphImage(block)}</span>`;
     return `
     <article class="block${fresh ? " arriving" : ""}">
       ${picture}
@@ -1990,7 +1987,6 @@ function centerGate() {
 
 let latestBlocks = [];
 let seenTip = 0;
-let pulsingHeight = 0;
 let gateCentered = false;
 let tipBusy = false;
 
