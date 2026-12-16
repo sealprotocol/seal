@@ -405,7 +405,9 @@ button.chip.on {
   padding: 10px 10px 12px;
 }
 .wallet-block.pair { border-color: var(--orange); }
-.wallet-block.selected { border-color: var(--orange); box-shadow: inset 0 0 0 1px var(--orange); }
+.wb-slot.selected { border-color: var(--orange); box-shadow: inset 0 0 0 1px var(--orange); }
+.wb-slot.selected .wb-empty,
+.wb-slot.selected .wb-label { color: var(--orange); }
 .wb-head {
   display: flex;
   align-items: center;
@@ -449,6 +451,35 @@ button.chip.on {
   aspect-ratio: 1;
 }
 .wb-slot .bitmap-glyph svg { width: 100%; height: 100%; display: block; }
+/* Entropy entry: the seal glyph assembles from a grid of hex codes. */
+.wb-slot.seal-forming { position: relative; overflow: hidden; }
+.wb-slot.seal-forming .glyph {
+  opacity: 0;
+  transform: scale(0.86);
+  filter: blur(3px);
+  transition: opacity 0.5s ease, transform 0.5s ease, filter 0.5s ease;
+}
+.wb-slot.seal-forming.assembled .glyph { opacity: 1; transform: none; filter: none; }
+.wb-slot .entropy {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-content: center;
+  justify-content: center;
+  gap: 3px;
+  padding: 4px;
+  font-family: var(--mono);
+  font-size: 10px;
+  line-height: 1;
+  letter-spacing: 0.08em;
+  color: var(--orange);
+  white-space: pre;
+  pointer-events: none;
+  opacity: 0.9;
+  transition: opacity 0.4s ease;
+}
+.wb-slot .entropy.done { opacity: 0; }
 .wb-empty {
   display: flex;
   align-items: center;

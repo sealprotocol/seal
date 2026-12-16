@@ -1497,6 +1497,78 @@ trayItems?.addEventListener("click", (event) => {
   if (inscribeDialog.open) refreshInscribeDialog();
 });
 
+// A card's Inscribe button toggles the height in the selection and, when it is
+// added, plays the entropy entry in the seal slot. It does not open the modal:
+// the tray and the Inscribe section are the visible result, and the modal opens
+// from the tray/header Inscribe button.
+function toggleSealFromCard(height) {
+  const value = Number(height);
+  if (!Number.isInteger(value) || value < 0) return;
+  if (freeSelected.has(value)) {
+    freeSelected.delete(value);
+    saveFreeSelection();
+    renderFree();
+    renderYourWallet();
+    if (inscribeDialog.open) refreshInscribeDialog();
+    return;
+  }
+  if (freeSelected.size >= FREE_CAP) {
+    freeNote.textContent = `Select up to ${FREE_CAP}.`;
+    return;
+  }
+  freeSelected.add(value);
+  saveFreeSelection();
+  renderFree();
+  renderYourWallet();
+  playSealEntropy(value);
+}
+
+// The seal picture assembles from a grid of random hex codes: the codes churn,
+// the glyph fades in behind them, then the codes dissolve. The picture is the
+// same one glyphSvg draws from the block; if the block is not loaded yet, fetch
+// it once and play when it arrives (the label alone shows if it cannot).
+function playSealEntropy(height) {
+  height = Number(height);
+  const card = yourWallet.querySelector(`.wallet-block[data-height="${height}"]`);
+  const slot = card?.querySelector(".wb-slot.wb-seal");
+  if (!slot || !slot.classList.contains("selected")) return;
+  const block = knownFreeBlock(height);
+  if (!block) {
+    if (!freeBlocks.has(height)) {
+      blockByHeight(height).then((b) => {
+        if (b && storeFreeBlock(b)) playSealEntropy(height);
+      }).catch(() => {});
+    }
+    return;
+  }
+  slot.classList.add("seal-forming");
+  slot.innerHTML = `${glyphImage(block)}<span class="wb-label">${height}.seal</span><span class="entropy" aria-hidden="true"></span>`;
+  const overlay = slot.querySelector(".entropy");
+  const chars = "0123456789abcdef";
+  const cols = 8;
+  const count = 32;
+  let frame = 0;
+  const total = 16;
+  let timer = 0;
+  const tick = () => {
+    let out = "";
+    for (let i = 0; i < count; i += 1) {
+      out += chars[(Math.random() * chars.length) | 0];
+      if ((i + 1) % cols === 0) out += "\n";
+    }
+    overlay.textContent = out;
+    frame += 1;
+    if (frame >= total) {
+      clearInterval(timer);
+      overlay.classList.add("done");
+      slot.classList.add("assembled");
+      setTimeout(() => overlay.remove(), 500);
+    }
+  };
+  tick();
+  timer = setInterval(tick, 40);
+}
+
 function showBlock(block) {
   shownBlock = block;
   const seal = lookupSeal(block.height);
@@ -2331,7 +2403,7 @@ function walletEntry(height, addresses) {
     const label = holdsSeal ? `${height}.seal` : "held elsewhere";
     sealSlot = `<div class="wb-slot wb-seal ${state}" data-seal-height="${height}" tabindex="0" role="button">${glyph}<span class="wb-label">${label}</span></div>`;
   } else {
-    sealSlot = `<div class="wb-slot wb-seal none"><span class="wb-empty">no seal</span><span class="wb-label">not inscribed</span></div>`;
+    sealSlot = `<div class="wb-slot wb-seal none${selectedForInscribe ? " selected" : ""}"><span class="wb-empty">no seal</span><span class="wb-label">not inscribed</span></div>`;
   }
 
   let bitmapSlot;
@@ -2378,7 +2450,7 @@ function walletEntry(height, addresses) {
 
   let bitmapAction = bitmapActionHtml(height, addresses);
 
-  return `<article class="wallet-block${sameOwner ? " pair" : ""}${selectedForInscribe ? " selected" : ""}" data-height="${height}">
+  return `<article class="wallet-block${sameOwner ? " pair" : ""}" data-height="${height}">
     <div class="wb-head"><span class="wb-height">Block ${Number(height).toLocaleString("en-US", { useGrouping: false })}</span>${pair}</div>
     <div class="wb-pair">
       <div class="wb-col">${sealSlot}${sealAction ? `<div class="wb-actions">${sealAction}</div>` : ""}</div>
@@ -3582,10 +3654,9 @@ yourWallet.addEventListener("click", (event) => {
   }
   const freeButton = event.target.closest("[data-free-add]");
   if (freeButton) {
-    // Add the height to the Inscribe selection (if needed) and open the modal,
-    // so the click has a visible effect instead of only updating the section
-    // further down the page.
-    sealBitmap(Number(freeButton.dataset.freeAdd));
+    // Select the height (no modal: the Inscribe tray and section show it) and
+    // play the "entropy" entry where the seal picture assembles from codes.
+    toggleSealFromCard(Number(freeButton.dataset.freeAdd));
     return;
   }
   if (event.target.closest("a")) return;
