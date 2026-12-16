@@ -526,6 +526,7 @@ async function loadPairs() {
     if (Array.isArray(data.heights)) {
       pairHeights = new Set(data.heights.map(Number));
       renderMade();
+      mapScheduleDraw();
     }
   } catch {
     // No pairs data: the effect and the filter stay empty.
@@ -3570,6 +3571,7 @@ const MAP_EMPTY = "#12161d";
 const MAP_SEALED = "#f7931a";
 const MAP_SALE = "#3ecf8e";
 const MAP_MINE = "#5aa9ff";
+const MAP_RING = "#ffffff";
 
 const sealMapEl = document.querySelector("#seal-map");
 const sealMapCanvas = document.querySelector("#seal-map-canvas");
@@ -3647,8 +3649,18 @@ function mapDraw() {
     const cx = height_ % MAP_COLS;
     const cy = Math.floor(height_ / MAP_COLS);
     if (cx + 1 <= left || cx >= right || cy + 1 <= top || cy >= bottom) continue;
+    const x = (cx - left) * mapScale;
+    const y = (cy - top) * mapScale;
     ctx.fillStyle = mapColorOf(item);
-    ctx.fillRect((cx - left) * mapScale, (cy - top) * mapScale, size, size);
+    ctx.fillRect(x, y, size, size);
+    // A complete pair (seal and first bitmap on one address) gets a thin ring
+    // around its cell, on top of the status colour, so the two never conflict.
+    // Only from a zoom where the ring is legible; at fit it would just merge.
+    if (mapScale >= 4 && pairHeights.has(height_)) {
+      ctx.strokeStyle = MAP_RING;
+      ctx.lineWidth = 1;
+      ctx.strokeRect(x + 0.5, y + 0.5, size - 1, size - 1);
+    }
   }
 }
 
@@ -3702,13 +3714,14 @@ function mapTipText(height) {
   const name = `${Number(height).toLocaleString("en-US", { useGrouping: false })}.seal`;
   const item = mapSealed.get(height);
   if (!item) return `${Number(height).toLocaleString("en-US", { useGrouping: false })} · unsealed`;
+  const pair = pairHeights.has(Number(height)) ? " · pair complete" : "";
   const listing = listingFor("seal", height);
   const address = item.seal?.address;
   if (connected && address && connected.accounts?.includes(address)) {
-    return listing ? `${name} · yours · for sale` : `${name} · yours`;
+    return listing ? `${name} · yours · for sale${pair}` : `${name} · yours${pair}`;
   }
-  if (listing) return `${name} · for sale ${Number(listing.price).toLocaleString("en-US", { useGrouping: false })} sats`;
-  return `${name} · sealed`;
+  if (listing) return `${name} · for sale ${Number(listing.price).toLocaleString("en-US", { useGrouping: false })} sats${pair}`;
+  return `${name} · sealed${pair}`;
 }
 
 function mapShowTip(height, clientX, clientY) {

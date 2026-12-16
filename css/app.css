@@ -776,6 +776,7 @@ button.chip.on {
 .map-legend i.sealed { background: var(--orange); border-color: var(--orange); }
 .map-legend i.sale { background: #3ecf8e; border-color: #3ecf8e; }
 .map-legend i.mine { background: #5aa9ff; border-color: #5aa9ff; }
+.map-legend i.pair { background: var(--orange); border-color: #ffffff; box-shadow: 0 0 0 1px #ffffff; }
 .map-legend i.empty { background: #12161d; }
 
 .map-zoom { display: flex; gap: 6px; margin-left: auto; }
