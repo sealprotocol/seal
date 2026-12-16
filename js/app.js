@@ -1448,13 +1448,14 @@ yourInscribe?.addEventListener("click", () => {
   if (freeSelected.size) openInscribeDialog();
 });
 
-// Sticky tray: the current Inscribe selection, visible while a wallet is
-// connected. It mirrors the cards and the Inscribe section; the Inscribe
-// button opens the same modal, so the selection is always in view.
+// Sticky tray: the current Inscribe selection, visible whenever there is a
+// selection (with or without a wallet). It mirrors the cards and the Inscribe
+// section; the Inscribe button opens the same modal, so the selection is always
+// in view.
 function renderTray() {
   if (!inscribeTray) return;
   const ordered = [...freeSelected].sort((a, b) => a - b);
-  const show = Boolean(connected) && ordered.length > 0;
+  const show = ordered.length > 0;
   inscribeTray.hidden = !show;
   document.body.classList.toggle("has-tray", show);
   if (!show) {
