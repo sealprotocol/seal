@@ -149,11 +149,15 @@ function glyphImage(block) {
   return `<img class="glyph" src="${src}" alt="${file}" width="160" height="160" draggable="false">`;
 }
 
-function sealCard(seal, block) {
+function sealCard(seal, block, pair = false) {
   const inscription = `https://ordinals.com/inscription/${encodeURIComponent(seal.id)}`;
+  // A complete pair gets the inline SVG (so its rings can animate) and a badge.
+  const picture = pair ? glyphSvg(block) : glyphImage(block);
+  const badge = pair ? `<span class="pair-badge"><i aria-hidden="true">i</i> Pair complete</span>` : "";
   return `
-    <article class="seal" data-height="${block.height}" tabindex="0">
-      ${glyphImage(block)}
+    <article class="seal${pair ? " pair" : ""}" data-height="${block.height}" tabindex="0">
+      ${badge}
+      ${picture}
       <div>
         <span>${block.height}.seal</span>
         <small>${ringLabel(block.height)} · ${Number(block.tx_count).toLocaleString("en-US", { useGrouping: false })} tx</small>
@@ -362,6 +366,7 @@ function sheetHtml(item) {
 
 let made = [];
 let madeState = "loading";
+let pairHeights = new Set();
 let filter = "all";
 let view = "grid";
 let page = 1;
@@ -428,6 +433,7 @@ function clearPagers() {
 function filtered(query) {
   let list = made.filter((item) => {
     if (query && String(item.height) === query) return true;
+    if (filter === "pair" && !pairHeights.has(Number(item.height))) return false;
     if (filter.startsWith("era:") && String(rings(item.height)) !== filter.slice(4)) return false;
     if (query && !String(item.height).startsWith(query)) return false;
     return true;
@@ -503,8 +509,27 @@ function renderMade() {
   const start = (page - 1) * size;
   madeEl.innerHTML = shown.slice(start, start + size).map((item) => {
     const hit = query && String(item.height) === query ? " hit" : "";
+    if (pairHeights.has(Number(item.height)) && item.block) {
+      return sealCard(item.seal, item.block, true).replace('class="seal pair"', `class="seal pair${hit}"`);
+    }
     return item.html.replace('class="seal"', `class="seal${hit}"`);
   }).join("");
+}
+
+// The heights whose first seal and first bitmap sit on one address (a complete
+// pair). The server computes them; the effect and the filter use this set.
+async function loadPairs() {
+  try {
+    const response = await fetch("/api/pairs", { cache: "no-store" });
+    if (!response.ok) return;
+    const data = await response.json();
+    if (Array.isArray(data.heights)) {
+      pairHeights = new Set(data.heights.map(Number));
+      renderMade();
+    }
+  } catch {
+    // No pairs data: the effect and the filter stay empty.
+  }
 }
 
 async function paintMade(seals) {
@@ -578,6 +603,7 @@ const recentMenu = document.querySelector("#recent-menu");
 
 const FILTER_LABELS = {
   all: "All",
+  pair: "Pair complete",
   latest: "Latest",
   oldest: "Oldest first",
   height: "By height",
@@ -3836,6 +3862,7 @@ window.addEventListener("scroll", repositionWalletMenu, true);
 document.addEventListener("scroll", repositionWalletMenu, true);
 
 reloadSeals();
+loadPairs();
 loadPending();
 reloadListings();
 refreshBtcPrice();

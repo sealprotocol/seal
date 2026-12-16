@@ -650,6 +650,91 @@ button.chip.on {
 .seal a:hover { color: var(--orange); }
 .seal.hit { border-color: var(--orange); }
 
+/* Pair complete: the "all together" effect on a seal whose first bitmap sits on
+   the same address. Aurora border, soft glow, shine sweep, animated rings
+   (inline SVG), 3D tilt, and a pulsing badge. */
+.seal.pair {
+  position: relative;
+  overflow: hidden;
+  border: 2px solid transparent;
+  background:
+    linear-gradient(var(--panel), var(--panel)) padding-box,
+    linear-gradient(120deg, #f7931a, #ffd166, #7c3aed, #22d3ee, #f7931a) border-box;
+  background-size: 100% 100%, 300% 300%;
+  animation: pair-aurora 6s linear infinite;
+  transition: transform 0.2s ease, box-shadow 0.2s ease;
+}
+.seal.pair:hover {
+  transform: perspective(700px) rotateX(6deg) rotateY(-8deg) scale(1.03);
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.45);
+}
+.seal.pair svg { animation: pair-glow 2.2s ease-in-out infinite; }
+.seal.pair svg circle {
+  stroke-dasharray: 5 7;
+  animation: pair-dash 9s linear infinite;
+}
+.seal.pair::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: -60%;
+  width: 45%;
+  height: 100%;
+  background: linear-gradient(100deg, transparent, rgba(255, 255, 255, 0.22), transparent);
+  transform: skewX(-18deg);
+  animation: pair-shine 3.4s ease-in-out infinite;
+  pointer-events: none;
+}
+.seal.pair .pair-badge {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  z-index: 3;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 9px;
+  border-radius: 999px;
+  background: var(--orange);
+  color: #1a1206;
+  font-size: 11px;
+  font-weight: 700;
+  animation: pair-pulse 1.6s ease-in-out infinite;
+}
+.seal.pair .pair-badge i {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  background: #1a1206;
+  color: var(--orange);
+  font-style: normal;
+  font-size: 9px;
+  font-weight: 800;
+}
+@keyframes pair-aurora {
+  0% { background-position: 0% 50%, 0% 50%; }
+  100% { background-position: 0% 50%, 300% 50%; }
+}
+@keyframes pair-glow {
+  0%, 100% { filter: drop-shadow(0 0 2px rgba(247, 147, 26, 0.35)); }
+  50% { filter: drop-shadow(0 0 16px rgba(247, 147, 26, 0.95)); }
+}
+@keyframes pair-dash { to { stroke-dashoffset: -220; } }
+@keyframes pair-shine {
+  0% { left: -60%; }
+  60%, 100% { left: 130%; }
+}
+@keyframes pair-pulse {
+  0%, 100% { transform: scale(1); box-shadow: 0 0 0 0 rgba(247, 147, 26, 0.55); }
+  50% { transform: scale(1.08); box-shadow: 0 0 0 9px rgba(247, 147, 26, 0); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .seal.pair, .seal.pair * { animation: none !important; transition: none !important; }
+}
+
 .gallery.list .seal {
   display: grid;
   grid-template-columns: 88px minmax(0, 1fr);

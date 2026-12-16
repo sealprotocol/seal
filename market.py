@@ -13,6 +13,7 @@ Routes:
   POST /api/cancel  { height, address, timestamp, signature }
   POST /api/markets/bitmaps  { heights: [...] }
   GET  /api/bitmap?height=N  the valid first N.bitmap inscription
+  GET  /api/pairs   the heights whose seal and first bitmap share one address
   GET  /api/health
 """
 
@@ -276,6 +277,35 @@ def handle_bitmap(height):
     if not isinstance(height, int) or height < 0:
         return 400, {"error": "height is required"}
     return 200, bitmap_for_height(height)
+
+
+PAIRS_CACHE = {"at": 0, "heights": []}
+PAIRS_LOCK = threading.Lock()
+PAIRS_TTL = 600
+
+
+def handle_pairs():
+    """The heights whose first seal and first bitmap sit on one address (a
+    complete pair). Cached; the bitmap owner is the local index for old blocks."""
+    with PAIRS_LOCK:
+        if time.time() - PAIRS_CACHE["at"] < PAIRS_TTL:
+            return 200, {"heights": PAIRS_CACHE["heights"]}
+    heights = []
+    for height, item in load_seals().items():
+        seal_address = (item.get("address") or "").strip()
+        if not seal_address:
+            continue
+        try:
+            bitmap = bitmap_for_height(height)
+        except Exception:
+            continue
+        if bitmap and bitmap.get("address") and bitmap.get("address") == seal_address:
+            heights.append(height)
+    heights.sort()
+    with PAIRS_LOCK:
+        PAIRS_CACHE["at"] = time.time()
+        PAIRS_CACHE["heights"] = heights
+    return 200, {"heights": heights}
 
 
 # --- Other markets: is a bitmap for sale on OKX or Ordinals Wallet? The
@@ -697,6 +727,10 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(400, {"error": "height is required"})
                 return
             status, result = handle_bitmap(height)
+            self._send(status, result)
+            return
+        if parsed.path == "/api/pairs":
+            status, result = handle_pairs()
             self._send(status, result)
             return
         if parsed.path == "/api/markets/stats":
