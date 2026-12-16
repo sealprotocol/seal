@@ -1678,7 +1678,7 @@ function showBlock(block) {
 // Inscribe one height through the wallet: build commit + reveal ourselves, ask
 // the wallet only to sign the commit PSBT, save both raw transactions, then
 // broadcast. Works with any wallet that can sign a PSBT.
-async function inscribeWithWallet(height, target) {
+async function inscribeWithWallet(heights, target) {
   const show = (cls, html) => {
     if (!target) return;
     target.className = cls;
@@ -1688,11 +1688,19 @@ async function inscribeWithWallet(height, target) {
     show("result bad", "Connect a wallet first.");
     return;
   }
-  const text = `${Number(height)}.seal`;
+  const unique = [...new Set((Array.isArray(heights) ? heights : [heights])
+    .map(Number)
+    .filter((n) => Number.isInteger(n) && n >= 0))];
+  if (!unique.length) {
+    show("result bad", "Nothing selected.");
+    return;
+  }
+  const texts = unique.map((h) => `${h}.seal`);
+  const batch = unique.length > 1;
   const rate = Math.max(1, Math.round(Number(nextFeeRate) || 1));
-  show("result", "Preparing the inscription…");
+  show("result", batch ? `Preparing ${unique.length} inscriptions…` : "Preparing the inscription…");
   try {
-    const mod = await import("./inscribe.js?v=8");
+    const mod = await import("./inscribe.js?v=9");
     const addrs = await getAddresses(connected.id);
     if (!/^(bc|tb)1p/i.test(addrs.ordinals.address)) {
       throw new Error("Your wallet has no Taproot (bc1p) address. Switch the address type to Taproot and reconnect.");
@@ -1730,9 +1738,9 @@ async function inscribeWithWallet(height, target) {
     if (bsClean) clean = clean.filter((u) => bsClean.has(`${u.txid}:${u.vout}`));
     if (!clean.length) throw new Error("No clean coin in this address (all carry inscriptions or are not confirmed clean by both indexes). Use a fresh address.");
 
-    show("result", "Building the commit…");
+    show("result", batch ? `Building the batch commit (${unique.length} seals)…` : "Building the commit…");
     const plan = await mod.planInscription({
-      content: text,
+      contents: texts,
       paymentAddress: addrs.payment.address,
       paymentPubkey: addrs.payment.pubkey,
       ordinalsAddress: addrs.ordinals.address,
@@ -1741,7 +1749,7 @@ async function inscribeWithWallet(height, target) {
       network: INSCRIBE_NET,
     });
 
-    show("result", "Sign the commit transaction in your wallet…");
+    show("result", batch ? `Sign one commit for ${unique.length} seals in your wallet…` : "Sign the commit transaction in your wallet…");
     const signed = await signPsbt(connected.id, plan.commitPsbtBase64, {
       address: addrs.payment.address,
       indices: Array.from({ length: plan.inputCount }, (_, i) => i),
@@ -1757,32 +1765,43 @@ async function inscribeWithWallet(height, target) {
       commitHex: commit.hex,
       revealTxid: reveal.txid,
       revealHex: reveal.hex,
-      height: Number(height),
-      text,
+      heights: unique,
+      text: texts.join("\n"),
       wallet: connected.id,
     });
 
     show("result", "Broadcasting…");
     await mod.broadcast(commit.hex, INSCRIBE_NET);
     await mod.broadcast(reveal.hex, INSCRIBE_NET);
-    mod.addHistory({
-      height: Number(height),
-      text,
-      commitTxid: commit.txid,
-      revealTxid: reveal.txid,
-      network: INSCRIBE_NET,
-      wallet: connected.id,
-      at: Date.now(),
+    const now = Date.now();
+    unique.forEach((height, index) => {
+      mod.addHistory({
+        height,
+        text: `${height}.seal`,
+        commitTxid: commit.txid,
+        revealTxid: reveal.txid,
+        inscriptionIndex: index,
+        network: INSCRIBE_NET,
+        wallet: connected.id,
+        at: now,
+      });
     });
-    // The height is no longer free: drop it from the selection so the block does
+    // The heights are no longer free: drop them from the selection so they do
     // not stay checked and "Inscribe selected" goes away.
-    freeSelected.delete(Number(height));
+    for (const height of unique) freeSelected.delete(height);
     saveFreeSelection();
     renderFree();
     renderYourWallet();
     renderHistory();
-    const inscriptionId = `${reveal.txid}i0`;
-    show("result", `${escapeText(text)} is on its way. <a class="seal-id" href="https://ordinals.com/inscription/${encodeURIComponent(inscriptionId)}" target="_blank" rel="noopener noreferrer">${escapeText(shortId(inscriptionId))}</a>`);
+    const link = (index) => {
+      const id = `${reveal.txid}i${index}`;
+      return `<a class="seal-id" href="https://ordinals.com/inscription/${encodeURIComponent(id)}" target="_blank" rel="noopener noreferrer">${escapeText(shortId(id))}</a>`;
+    };
+    if (batch) {
+      show("result", `${unique.length} seals on their way. First ${link(0)} · last ${link(unique.length - 1)}`);
+    } else {
+      show("result", `${escapeText(texts[0])} is on its way. ${link(0)}`);
+    }
   } catch (error) {
     show("result bad", `Could not inscribe: ${escapeText(error.message)}`);
   }
@@ -3261,29 +3280,16 @@ inscribeDialogBody.addEventListener("click", async (event) => {
   const progress = document.querySelector("#inscribe-dialog-progress");
   const total = heights.length;
   walletButton.disabled = true;
-  let failed = false;
-  let done = 0;
-  for (let index = 0; index < total; index += 1) {
-    const height = heights[index];
-    if (progress && total > 1) {
-      progress.hidden = false;
-      progress.innerHTML = `<span>${index + 1} / ${total} · ${escapeText(`${height}.seal`)}</span><span class="inscribe-progress-track"><span class="inscribe-progress-fill" style="width:${Math.round((index / total) * 100)}%"></span></span>`;
-    }
-    await inscribeWithWallet(height, status);
-    if (status && status.classList.contains("bad")) {
-      failed = true;
-      break;
-    }
-    done += 1;
-    if (progress && total > 1) {
-      const fill = progress.querySelector(".inscribe-progress-fill");
-      if (fill) fill.style.width = `${Math.round((done / total) * 100)}%`;
-    }
+  if (progress && total > 1) {
+    progress.hidden = false;
+    progress.innerHTML = `<span>${total} seals · one commit + one reveal</span><span class="inscribe-progress-track"><span class="inscribe-progress-fill" style="width:0%"></span></span>`;
   }
+  await inscribeWithWallet(heights, status);
+  const failed = Boolean(status && status.classList.contains("bad"));
   if (progress && total > 1) {
     progress.innerHTML = failed
-      ? `<span>Stopped at ${done} of ${total}.</span>`
-      : `<span>Done ${done} of ${total}.</span>`;
+      ? `<span>Stopped: the batch did not go through.</span>`
+      : `<span>Done: ${total} seals in one transaction.</span><span class="inscribe-progress-track"><span class="inscribe-progress-fill" style="width:100%"></span></span>`;
   }
   walletButton.disabled = false;
   // On success the heights are no longer free and the history keeps the
@@ -3308,7 +3314,7 @@ async function renderPending() {
     inscribePending.innerHTML = "";
     return;
   }
-  const mod = await import("./inscribe.js?v=8");
+  const mod = await import("./inscribe.js?v=9");
   const records = Object.values(mod.loadPending());
   if (!records.length) {
     inscribePending.hidden = true;
@@ -3353,7 +3359,7 @@ function historyMiniHtml(list, limit = 6) {
   const body = items.length
     ? `<ul class="inscribe-history-list">
       ${items.map((item) => {
-        const id = item.revealTxid ? `${item.revealTxid}i0` : "";
+        const id = item.revealTxid ? `${item.revealTxid}i${Number(item.inscriptionIndex) || 0}` : "";
         const link = id
           ? `<a class="seal-id" href="https://ordinals.com/inscription/${encodeURIComponent(id)}" target="_blank" rel="noopener noreferrer">${escapeText(shortId(id))}</a>`
           : "";
@@ -3365,7 +3371,7 @@ function historyMiniHtml(list, limit = 6) {
 }
 
 async function renderHistory() {
-  const mod = await import("./inscribe.js?v=8");
+  const mod = await import("./inscribe.js?v=9");
   const list = mod.loadHistory();
   if (freeHistory) freeHistory.hidden = !list.length;
   const box = document.querySelector("#inscribe-dialog-history");

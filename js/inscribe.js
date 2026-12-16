@@ -121,7 +121,7 @@ function selectCoins(utxos, commitValue, rate, payType) {
 // Build and sign the reveal transaction (signed by the temp key, not the wallet).
 // Output 0 is the seal; output 1 is change back to the user's payment address,
 // which the wallet can spend later for CPFP (funds never leave the user).
-function buildRevealTx({ btc, customScripts, revealPayment, tempPriv, commitTxid, commitValue, inscriptionValue, cpfpChange, changeAddress, ordinalsAddress, net }) {
+function buildRevealTx({ btc, customScripts, revealPayment, tempPriv, commitTxid, commitValue, inscriptionValue, inscriptionCount = 1, cpfpChange, changeAddress, ordinalsAddress, net }) {
   const tx = new btc.Transaction({ customScripts });
   tx.addInput({
     ...revealPayment,
@@ -129,7 +129,12 @@ function buildRevealTx({ btc, customScripts, revealPayment, tempPriv, commitTxid
     index: 0,
     witnessUtxo: { script: revealPayment.script, amount: commitValue },
   });
-  tx.addOutputAddress(ordinalsAddress, inscriptionValue, net);
+  // One postage output per inscription, in envelope order. The pointer tag on
+  // each inscription points at the first sat of its output (index * postage).
+  const count = Math.max(1, Number(inscriptionCount) || 1);
+  for (let index = 0; index < count; index += 1) {
+    tx.addOutputAddress(ordinalsAddress, inscriptionValue, net);
+  }
   tx.addOutputAddress(changeAddress, cpfpChange, net);
   tx.sign(tempPriv, undefined, new Uint8Array(32));
   tx.finalize();
@@ -140,6 +145,7 @@ function buildRevealTx({ btc, customScripts, revealPayment, tempPriv, commitTxid
 // reveal later. Returns a JSON-serializable plan (safe to save in localStorage).
 export async function planInscription({
   content,
+  contents,
   contentType = "text/plain;charset=utf-8",
   paymentAddress,
   paymentPubkey,
@@ -152,26 +158,33 @@ export async function planInscription({
   const net = netOf(btc, network);
   const customScripts = [OutOrdinalReveal];
 
-  const body = enc.encode(content);
-  const inscription = { tags: { contentType }, body };
-  const tempPriv = btc.utils.randomPrivateKeyBytes();
-  const tempPub = btc.utils.pubSchnorr(tempPriv);
-  const revealPayment = btc.p2tr(undefined, p2tr_ord_reveal(tempPub, [inscription]), net, false, customScripts);
-
-  const rate = Math.max(1, Math.round(Number(feeRate) || 1));
+  // One commit/reveal for one or many seals. Each inscription gets its own
+  // postage output and a pointer to that output's first sat.
+  const list = Array.isArray(contents) && contents.length ? contents.map(String) : [String(content)];
+  const count = list.length;
   const inscriptionValue = INSCRIPTION_VALUE;
   const cpfpChange = CPFP_CHANGE;
+  const inscriptions = list.map((text, index) => ({
+    tags: { contentType, pointer: BigInt(index) * inscriptionValue },
+    body: enc.encode(text),
+  }));
+  const tempPriv = btc.utils.randomPrivateKeyBytes();
+  const tempPub = btc.utils.pubSchnorr(tempPriv);
+  const revealPayment = btc.p2tr(undefined, p2tr_ord_reveal(tempPub, inscriptions), net, false, customScripts);
+
+  const rate = Math.max(1, Math.round(Number(feeRate) || 1));
 
   // Dry-run the reveal to measure its vsize (independent of the amounts).
   const dry = buildRevealTx({
     btc, customScripts, revealPayment, tempPriv,
     commitTxid: "00".repeat(32), commitValue: 10000n,
-    inscriptionValue, cpfpChange, changeAddress: paymentAddress,
+    inscriptionValue, inscriptionCount: count, cpfpChange, changeAddress: paymentAddress,
     ordinalsAddress, net,
   });
   const revealVsize = dry.vsize;
   const revealFee = BigInt(Math.ceil(revealVsize * rate));
-  const commitValue = inscriptionValue + cpfpChange + revealFee;
+  const inscriptionTotal = inscriptionValue * BigInt(count);
+  const commitValue = inscriptionTotal + cpfpChange + revealFee;
 
   // Payment input script/type.
   const payDec = btc.Address(net).decode(paymentAddress);
@@ -196,13 +209,16 @@ export async function planInscription({
   else change = 0n;
 
   return {
-    content,
+    content: list[0],
+    contents: list,
     contentType,
     network,
     tempPrivHex: toHex(tempPriv),
     tempPubHex: toHex(tempPub),
     commitValue: commitValue.toString(),
     inscriptionValue: inscriptionValue.toString(),
+    inscriptionCount: count,
+    inscriptionValueTotal: inscriptionTotal.toString(),
     cpfpChange: cpfpChange.toString(),
     revealFee: revealFee.toString(),
     revealVsize,
@@ -253,22 +269,26 @@ export async function buildReveal(plan, commitTxid) {
   const customScripts = [OutOrdinalReveal];
   const tempPub = fromHex(plan.tempPubHex);
   const tempPriv = fromHex(plan.tempPrivHex);
-  const inscription = { tags: { contentType: plan.contentType }, body: enc.encode(plan.content) };
-  const revealPayment = btc.p2tr(undefined, p2tr_ord_reveal(tempPub, [inscription]), net, false, customScripts);
-  const commitValue = BigInt(plan.commitValue);
+  const list = Array.isArray(plan.contents) && plan.contents.length ? plan.contents : [plan.content];
   const inscriptionValue = BigInt(plan.inscriptionValue);
+  const inscriptions = list.map((text, index) => ({
+    tags: { contentType: plan.contentType, pointer: BigInt(index) * inscriptionValue },
+    body: enc.encode(text),
+  }));
+  const revealPayment = btc.p2tr(undefined, p2tr_ord_reveal(tempPub, inscriptions), net, false, customScripts);
+  const commitValue = BigInt(plan.commitValue);
   const cpfpChange = BigInt(plan.cpfpChange);
 
   const tx = buildRevealTx({
     btc, customScripts, revealPayment, tempPriv,
-    commitTxid, commitValue, inscriptionValue, cpfpChange,
+    commitTxid, commitValue, inscriptionValue, inscriptionCount: list.length, cpfpChange,
     changeAddress: plan.paymentAddress, ordinalsAddress: plan.ordinalsAddress, net,
   });
   return {
     hex: toHex(tx.extract()),
     txid: tx.id,
     vsize: tx.vsize,
-    fee: (commitValue - inscriptionValue - cpfpChange).toString(),
+    fee: (commitValue - inscriptionValue * BigInt(list.length) - cpfpChange).toString(),
   };
 }
 
