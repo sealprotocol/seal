@@ -661,27 +661,25 @@ button.chip.on {
     linear-gradient(var(--panel), var(--panel)) padding-box,
     linear-gradient(120deg, #f7931a, #ffd166, #7c3aed, #22d3ee, #f7931a) border-box;
   background-size: 100% 100%, 300% 300%;
-  animation: pair-aurora 6s linear infinite;
-  transition: transform 0.2s ease, box-shadow 0.2s ease;
+  animation: pair-aurora 6s linear infinite, pair-glow 2.6s ease-in-out infinite;
+  transition: transform 0.2s ease;
 }
 .seal.pair:hover {
   transform: perspective(700px) rotateX(6deg) rotateY(-8deg) scale(1.03);
-  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.45);
 }
-.seal.pair svg { animation: pair-glow 2.2s ease-in-out infinite; }
 .seal.pair svg circle {
   stroke-dasharray: 5 7;
-  animation: pair-dash 9s linear infinite;
+  animation: pair-dash 12s linear infinite;
 }
 .seal.pair::after {
   content: "";
   position: absolute;
   top: 0;
-  left: -60%;
+  left: 0;
   width: 45%;
   height: 100%;
   background: linear-gradient(100deg, transparent, rgba(255, 255, 255, 0.22), transparent);
-  transform: skewX(-18deg);
+  transform: translateX(-150%) skewX(-18deg);
   animation: pair-shine 3.4s ease-in-out infinite;
   pointer-events: none;
 }
@@ -719,17 +717,21 @@ button.chip.on {
   100% { background-position: 0% 50%, 300% 50%; }
 }
 @keyframes pair-glow {
-  0%, 100% { filter: drop-shadow(0 0 2px rgba(247, 147, 26, 0.35)); }
-  50% { filter: drop-shadow(0 0 16px rgba(247, 147, 26, 0.95)); }
+  0%, 100% { box-shadow: 0 0 0 0 rgba(247, 147, 26, 0); }
+  50% { box-shadow: 0 0 16px 2px rgba(247, 147, 26, 0.5); }
 }
 @keyframes pair-dash { to { stroke-dashoffset: -220; } }
 @keyframes pair-shine {
-  0% { left: -60%; }
-  60%, 100% { left: 130%; }
+  0% { transform: translateX(-150%) skewX(-18deg); }
+  60%, 100% { transform: translateX(320%) skewX(-18deg); }
 }
 @keyframes pair-pulse {
   0%, 100% { transform: scale(1); box-shadow: 0 0 0 0 rgba(247, 147, 26, 0.55); }
   50% { transform: scale(1.08); box-shadow: 0 0 0 9px rgba(247, 147, 26, 0); }
+}
+@media (max-width: 700px) {
+  .seal.pair .pair-badge { padding: 3px; gap: 0; }
+  .seal.pair .pair-badge .pair-badge-text { display: none; }
 }
 @media (prefers-reduced-motion: reduce) {
   .seal.pair, .seal.pair * { animation: none !important; transition: none !important; }
