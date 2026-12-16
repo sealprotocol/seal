@@ -1,7 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 160" role="img">
 <title>0.seal</title>
-<rect width="160" height="160" fill="#171b22"/>
 <circle cx="80" cy="80" r="72" fill="none" stroke="#3a2a16" stroke-width="2"/>
 <circle cx="80" cy="80" r="60" fill="none" stroke="#c9a227" stroke-width="1.5"/><circle cx="80" cy="80" r="50" fill="none" stroke="#c9a227" stroke-width="1.5"/><circle cx="80" cy="80" r="40" fill="none" stroke="#c9a227" stroke-width="1.5"/><circle cx="80" cy="80" r="30" fill="none" stroke="#c9a227" stroke-width="1.5"/>
 <path d="M 80.0 8.0 A 72 72 0 0 1 152.0 80.6" fill="none" stroke="#f7931a" stroke-width="3" stroke-linecap="round"/>

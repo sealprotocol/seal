@@ -42,7 +42,7 @@ The picture is computed from the block. It is not stored in the inscription.
 
 Use the block hash, the block timestamp, the transaction count, and the height.
 
-Canvas `0 0 160 160`. Background `#171b22`.
+Canvas `0 0 160 160`. No background (transparent).
 
 Outer circle, center `80,80`, radius `72`, stroke `#3a2a16`, width `2`. This circle is always present.
 

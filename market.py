@@ -12,6 +12,7 @@ Routes:
   POST /api/list    { height, price, address, timestamp, signature }
   POST /api/cancel  { height, address, timestamp, signature }
   POST /api/markets/bitmaps  { heights: [...] }
+  GET  /api/bitmap?height=N  the valid first N.bitmap inscription
   GET  /api/health
 """
 
@@ -216,6 +217,65 @@ def handle_bitmaps_verify(body):
     cache[address] = entry
     save_bitmap_cache(cache)
     return 200, {"status": "ready", "bitmaps": valid_bitmaps(checked, ids)}
+
+
+# --- One bitmap by block height: the valid first "N.bitmap" inscription, so the
+# seal dialog can show the bitmap's owner, inscription and transaction even when
+# the wallet does not hold it. Blocks below 900,000 come straight from BitmapOCI;
+# newer blocks fall back to the market candidates the block scan can confirm. ---
+
+BITMAP_INFO_CACHE = {}
+BITMAP_INFO_LOCK = threading.Lock()
+BITMAP_INFO_TTL = 3600
+
+
+def bitmap_for_height(height):
+    with BITMAP_INFO_LOCK:
+        entry = BITMAP_INFO_CACHE.get(height)
+        if entry and time.time() - entry[0] < BITMAP_INFO_TTL:
+            return entry[1]
+    inscription = ""
+    if height < 900000:
+        try:
+            inscription = bitmap_index.OCI.inscription_id(height) or ""
+        except Exception:
+            inscription = ""
+    if not inscription:
+        candidates = []
+        try:
+            candidates.append(cached_okx(height))
+            candidates.append(cached_satflow(height))
+        except Exception:
+            pass
+        try:
+            ow = ow_map().get(height)
+            if ow:
+                candidates.append(ow)
+        except Exception:
+            pass
+        try:
+            inscription = valid_bitmap_for(height, candidates)
+        except Exception:
+            inscription = ""
+    result = {"height": height, "id": "", "number": 0, "confirmed": 0, "address": ""}
+    if inscription:
+        result["id"] = inscription
+        try:
+            meta = bitmap_index.info(inscription)
+            result["number"] = int(meta.get("number") or 0)
+            result["confirmed"] = int(meta.get("height") or 0)
+            result["address"] = meta.get("address") or ""
+        except Exception:
+            pass
+    with BITMAP_INFO_LOCK:
+        BITMAP_INFO_CACHE[height] = (time.time(), result)
+    return result
+
+
+def handle_bitmap(height):
+    if not isinstance(height, int) or height < 0:
+        return 400, {"error": "height is required"}
+    return 200, bitmap_for_height(height)
 
 
 # --- Other markets: is a bitmap for sale on OKX or Ordinals Wallet? The
@@ -627,6 +687,16 @@ class Handler(BaseHTTPRequestHandler):
             query = urllib.parse.parse_qs(parsed.query)
             address = (query.get("address") or [""])[0]
             status, result = handle_bitmaps(address)
+            self._send(status, result)
+            return
+        if parsed.path == "/api/bitmap":
+            query = urllib.parse.parse_qs(parsed.query)
+            try:
+                height = int((query.get("height") or [""])[0])
+            except (TypeError, ValueError):
+                self._send(400, {"error": "height is required"})
+                return
+            status, result = handle_bitmap(height)
             self._send(status, result)
             return
         if parsed.path == "/api/markets/stats":
