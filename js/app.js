@@ -1566,7 +1566,7 @@ function playChainEntropy(slot) {
     slot.classList.add("assembled");
     setTimeout(() => overlay.remove(), 500);
     setTimeout(() => slot.classList.add("wow"), 560);
-    setTimeout(() => slot.classList.remove("wow", "seal-forming", "assembled"), 560 + 2800);
+    setTimeout(() => slot.classList.remove("wow", "seal-forming", "assembled"), 560 + 2400 * 3 + 300);
   });
 }
 

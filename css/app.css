@@ -483,7 +483,7 @@ button.chip.on {
 .entropy.done { opacity: 0; }
 /* Hero: the just-found block, after assembling, pulses once or twice. */
 .chain-glyph { position: relative; display: block; }
-.chain-glyph.wow { animation: seal-wow 1.3s ease 2; }
+.chain-glyph.wow { animation: seal-wow 2.4s ease 3; }
 @keyframes seal-wow {
   0% { transform: scale(1); filter: none; }
   30% { transform: scale(1.06); filter: drop-shadow(0 0 6px var(--orange)); }
