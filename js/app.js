@@ -1072,7 +1072,6 @@ function inscribeManyHref(heights) {
 const INSCRIBE_MARKETS = [
   { id: "unisat", name: "UniSat", logo: "https://next-cdn.unisat.space/_/web-v3688/img/favicon.ico" },
   { id: "ordinalswallet", name: "Ordinals Wallet", logo: "https://ordinalswallet.com/icon-512x512.png" },
-  { id: "satflow", name: "Satflow", logo: "https://www.satflow.com/favicon.png" },
   { id: "okx", name: "OKX", logo: "https://web3.okx.com/cdn/assets/imgs/441/655A924890DB43CDA7E79F6A9CA93434.png" },
 ];
 
@@ -1081,9 +1080,9 @@ function inscribeMarketHref(market, heights) {
   const text = ordered.map((height) => `${height}.seal`).join("\n");
   switch (market) {
     case "ordinalswallet":
-      return `https://ordinalswallet.com/inscribe?text=${encodeURIComponent(text)}`;
-    case "satflow":
-      return `https://www.satflow.com/inscribe?text=${encodeURIComponent(text)}`;
+      // Ordinals Wallet's inscribe page reads no text parameter, so it opens
+      // without a prefill; the user pastes the text.
+      return "https://ordinalswallet.com/inscribe";
     case "okx":
       return `https://web3.okx.com/nft/inscription?text=${encodeURIComponent(text)}`;
     case "unisat":
