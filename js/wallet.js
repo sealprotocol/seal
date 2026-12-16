@@ -1,0 +1,330 @@
+// Wallet adapter. Detects the injected Bitcoin wallet provider and normalizes
+// the account API. It asks for addresses and, for inscribing, for a PSBT
+// signature — never for a private key.
+//
+// Each provider injects a different global. This file hides that difference
+// behind one set of calls:
+//   connectWallet(id)  -> { id, name, accounts }         (viewing)
+//   getAddresses(id)   -> { payment, ordinals }          (taproot + payment)
+//   signPsbt(id, b64)  -> signed PSBT                    (inscribing)
+//   signMessage(id, address, message) -> signature       (market)
+//
+// The commit/reveal construction lives in inscribe.js; this file only talks to
+// the wallet. The wallet-specific calls below are best-effort and must be
+// tested with real wallets on testnet before mainnet use.
+
+const PROVIDERS = [
+  {
+    id: "unisat",
+    name: "UniSat",
+    color: "#000000",
+    mark: "U",
+    logo: "https://next-cdn.unisat.space/_/web-v3688/img/favicon.ico",
+    detect: () => typeof window.unisat !== "undefined",
+    accounts: async () => {
+      const u = window.unisat;
+      if (typeof u.requestAccounts === "function") return await u.requestAccounts();
+      if (typeof u.getAccounts === "function") return await u.getAccounts();
+      throw new Error("UniSat has no account method");
+    },
+    // UniSat exposes a single active address. It must be Taproot to inscribe.
+    addresses: async () => {
+      const u = window.unisat;
+      const accounts = typeof u.requestAccounts === "function" ? await u.requestAccounts() : await u.getAccounts();
+      const address = accounts?.[0];
+      if (!address) throw new Error("UniSat returned no address");
+      const pubkey = typeof u.getPublicKey === "function" ? await u.getPublicKey() : "";
+      return singleTaproot(address, pubkey);
+    },
+    signPsbt: async (psbtBase64, { address, indices } = {}) => {
+      const u = window.unisat;
+      if (typeof u.signPsbt !== "function") throw new Error("UniSat cannot sign PSBTs");
+      const toSignInputs = (indices || []).map((index) => ({ index, address }));
+      return await u.signPsbt(base64ToHex(psbtBase64), { autoFinalized: false, toSignInputs });
+    },
+    signMessage: async (address, message) => {
+      const u = window.unisat;
+      if (typeof u.signMessage !== "function") throw new Error("UniSat cannot sign messages");
+      return await u.signMessage(message, "bip322-simple");
+    },
+  },
+  {
+    id: "xverse",
+    name: "Xverse",
+    color: "#7c3aed",
+    mark: "X",
+    logo: "https://cdn.prod.website-files.com/624b08d53d7ac60ccfc11d8d/64637a04ad4e523a3e07675c_32x32.png",
+    detect: () => typeof window.XverseProviders !== "undefined",
+    accounts: async () => {
+      const provider = window.XverseProviders?.BitcoinProvider;
+      if (!provider || typeof provider.request !== "function") throw new Error("Xverse provider not found");
+      const out = await provider.request("getAccounts", { purposes: ["ordinals", "payment"] });
+      const list = out?.result ?? out ?? [];
+      // Xverse returns account objects ({ address, publicKey, purpose, ... }),
+      // not plain strings. Extract the address from each entry.
+      return (Array.isArray(list) ? list : [])
+        .map((entry) => (typeof entry === "string" ? entry : entry?.address))
+        .filter(Boolean);
+    },
+    // Xverse returns both an ordinals (taproot) and a payment account.
+    addresses: async () => {
+      const provider = window.XverseProviders?.BitcoinProvider;
+      if (!provider || typeof provider.request !== "function") throw new Error("Xverse provider not found");
+      const out = await provider.request("getAccounts", { purposes: ["ordinals", "payment"] });
+      const list = out?.result ?? out ?? [];
+      const accounts = (Array.isArray(list) ? list : []).map((entry) => (typeof entry === "string" ? { address: entry } : entry));
+      const ord = accounts.find((a) => a.purpose === "ordinals") || accounts.find((a) => /^(bc|tb)1p/i.test(a.address || ""));
+      const pay = accounts.find((a) => a.purpose === "payment") || accounts.find((a) => a !== ord);
+      if (!ord?.address) throw new Error("Xverse returned no Taproot (ordinals) address.");
+      return {
+        payment: { address: pay?.address || ord.address, pubkey: pay?.publicKey || ord.publicKey || "" },
+        ordinals: { address: ord.address, pubkey: ord.publicKey || "" },
+      };
+    },
+    signPsbt: async (psbtBase64, { address, indices } = {}) => {
+      const provider = window.XverseProviders?.BitcoinProvider;
+      if (!provider || typeof provider.request !== "function") throw new Error("Xverse provider not found");
+      const out = await provider.request("signPsbt", {
+        psbt: psbtBase64,
+        signInputs: { [address]: indices || [] },
+        broadcast: false,
+      });
+      const result = out?.result ?? out ?? {};
+      const psbt = result?.psbt;
+      if (!psbt) throw new Error("Xverse did not return a signed PSBT");
+      return psbt;
+    },
+    signMessage: async (address, message) => {
+      const provider = window.XverseProviders?.BitcoinProvider;
+      if (!provider || typeof provider.request !== "function") throw new Error("Xverse provider not found");
+      const out = await provider.request("signMessage", { address, message, protocol: "BIP322" });
+      const result = out?.result ?? out ?? {};
+      const signature = result?.signature;
+      if (!signature) throw new Error("Xverse did not return a signature");
+      return signature;
+    },
+  },
+  {
+    id: "leather",
+    name: "Leather",
+    color: "#d97706",
+    mark: "L",
+    logo: "https://leather.io/favicon.ico",
+    detect: () => typeof window.LeatherProvider !== "undefined" || typeof window.btc !== "undefined",
+    accounts: async () => {
+      const provider = window.LeatherProvider || window.btc;
+      if (!provider || typeof provider.request !== "function") throw new Error("Leather provider not found");
+      const out = await provider.request("getAddresses");
+      const addresses = out?.result?.addresses ?? out?.addresses ?? [];
+      return addresses.map((entry) => (typeof entry === "string" ? entry : entry?.address)).filter(Boolean);
+    },
+    // Leather returns several addresses with a `type` (p2tr, p2wpkh, ...).
+    addresses: async () => {
+      const provider = window.LeatherProvider || window.btc;
+      if (!provider || typeof provider.request !== "function") throw new Error("Leather provider not found");
+      const out = await provider.request("getAddresses");
+      const list = out?.result?.addresses ?? out?.addresses ?? [];
+      const accounts = (Array.isArray(list) ? list : []).map((entry) => (typeof entry === "string" ? { address: entry } : entry));
+      const ord = accounts.find((a) => a.type === "p2tr") || accounts.find((a) => /^(bc|tb)1p/i.test(a.address || ""));
+      const pay = accounts.find((a) => a.type === "p2wpkh") || accounts.find((a) => a !== ord);
+      if (!ord?.address) throw new Error("Leather returned no Taproot (p2tr) address.");
+      return {
+        payment: { address: pay?.address || ord.address, pubkey: pay?.publicKey || ord.publicKey || "" },
+        ordinals: { address: ord.address, pubkey: ord.publicKey || "" },
+      };
+    },
+    signPsbt: async (psbtBase64, { address, indices, network } = {}) => {
+      const provider = window.LeatherProvider || window.btc;
+      if (!provider || typeof provider.request !== "function") throw new Error("Leather provider not found");
+      // Leather mobile needs the network explicitly; desktop infers it.
+      const net = network === "mainnet" ? "mainnet" : network === "signet" ? "signet" : "testnet";
+      const out = await provider.request("signPsbt", { hex: base64ToHex(psbtBase64), network: net, broadcast: false });
+      const result = out?.result ?? out ?? {};
+      const signed = result?.hex;
+      if (!signed) throw new Error("Leather did not return a signed PSBT");
+      return signed;
+    },
+    signMessage: async (address, message) => {
+      const provider = window.LeatherProvider || window.btc;
+      if (!provider || typeof provider.request !== "function") throw new Error("Leather provider not found");
+      const out = await provider.request("signMessage", { message, paymentType: "p2tr" });
+      const result = out?.result ?? out ?? {};
+      const signature = result?.signature;
+      if (!signature) throw new Error("Leather did not return a signature");
+      return signature;
+    },
+  },
+  {
+    id: "okx",
+    name: "OKX",
+    color: "#9AED2C",
+    mark: "O",
+    logo: "https://web3.okx.com/cdn/assets/imgs/441/655A924890DB43CDA7E79F6A9CA93434.png",
+    detect: () => typeof window.okxwallet !== "undefined",
+    accounts: async () => {
+      const btc = window.okxwallet?.bitcoin;
+      if (!btc) throw new Error("OKX bitcoin provider not found");
+      if (typeof btc.connect === "function") await btc.connect();
+      if (typeof btc.getAccounts === "function") return await btc.getAccounts();
+      throw new Error("OKX has no account method");
+    },
+    // OKX exposes a single active address. It must be Taproot to inscribe.
+    addresses: async () => {
+      const btc = window.okxwallet?.bitcoin;
+      if (!btc) throw new Error("OKX bitcoin provider not found");
+      if (typeof btc.connect === "function") await btc.connect();
+      const accounts = await btc.getAccounts();
+      const address = accounts?.[0];
+      if (!address) throw new Error("OKX returned no address");
+      const pubkey = typeof btc.getPublicKey === "function" ? await btc.getPublicKey() : "";
+      return singleTaproot(address, pubkey);
+    },
+    signPsbt: async (psbtBase64, { address, indices } = {}) => {
+      const btc = window.okxwallet?.bitcoin;
+      if (!btc || typeof btc.signPsbt !== "function") throw new Error("OKX cannot sign PSBTs");
+      const toSignInputs = (indices || []).map((index) => ({ index, address }));
+      return await btc.signPsbt(base64ToHex(psbtBase64), { autoFinalized: false, toSignInputs });
+    },
+    signMessage: async (address, message) => {
+      const btc = window.okxwallet?.bitcoin;
+      if (!btc || typeof btc.signMessage !== "function") throw new Error("OKX cannot sign messages");
+      return await btc.signMessage(message, "bip322-simple");
+    },
+  },
+];
+
+// Wallets with a single active address can only inscribe if that address is
+// Taproot. Use it for both the seal destination and the payment source.
+function singleTaproot(address, pubkey) {
+  if (!/^(bc|tb)1p/i.test(address)) {
+    throw new Error("Switch your wallet to a Taproot (bc1p) address and reconnect.");
+  }
+  return { payment: { address, pubkey }, ordinals: { address, pubkey } };
+}
+
+function base64ToHex(b64) {
+  const bin = atob(b64);
+  let hex = "";
+  for (let i = 0; i < bin.length; i += 1) hex += bin.charCodeAt(i).toString(16).padStart(2, "0");
+  return hex;
+}
+
+export function availableWallets() {
+  return PROVIDERS.filter((provider) => {
+    try {
+      return provider.detect();
+    } catch {
+      return false;
+    }
+  });
+}
+
+// All four wallets, regardless of whether a provider is injected. Used for the
+// mobile fallback, where no extension exists and the user must open the page
+// inside the wallet's own in-app browser.
+export function allWallets() {
+  return PROVIDERS;
+}
+
+// True on touch devices. Browser extensions do not run on mobile, so the
+// injected providers are never present there; the connect flow must instead
+// guide the user into the wallet's in-app browser.
+export function isMobileDevice() {
+  if (typeof navigator !== "undefined" && navigator.maxTouchPoints > 0) return true;
+  if (typeof window !== "undefined" && "ontouchstart" in window) return true;
+  return /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent || "");
+}
+
+export async function connectWallet(id) {
+  const provider = PROVIDERS.find((entry) => entry.id === id);
+  if (!provider) throw new Error("Unknown wallet");
+  const accounts = await provider.accounts();
+  const list = (Array.isArray(accounts) ? accounts : []).map((entry) => String(entry)).filter(Boolean);
+  return { id: provider.id, name: provider.name, accounts: list };
+}
+
+// Both addresses needed to inscribe: the payment source and the Taproot
+// destination for the seal. Throws if the wallet has no Taproot address.
+export async function getAddresses(id) {
+  const provider = PROVIDERS.find((entry) => entry.id === id);
+  if (!provider) throw new Error("Unknown wallet");
+  if (typeof provider.addresses !== "function") throw new Error(`${provider.name} cannot provide addresses`);
+  return provider.addresses();
+}
+
+// Outpoints that hold an inscription, so the inscribe flow can avoid spending
+// them. UniSat uses one Taproot address for everything, so its funding coins can
+// include inscriptions; it exposes them locally via getInscriptions. Other
+// wallets use a separate payment address, whose coins are clean.
+export async function getDirtyOutpoints(id) {
+  const dirty = new Set();
+  if (id !== "unisat") return dirty;
+  const u = window.unisat;
+  if (!u || typeof u.getInscriptions !== "function") return dirty;
+  let cursor = 0;
+  for (let guard = 0; guard < 100; guard += 1) {
+    const page = await u.getInscriptions(cursor, 100);
+    const list = Array.isArray(page?.list) ? page.list : [];
+    for (const item of list) {
+      const txid = item?.utxo?.txid;
+      const vout = item?.utxo?.vout;
+      if (txid && Number.isInteger(vout)) dirty.add(`${txid}:${vout}`);
+    }
+    if (list.length < 100) break;
+    cursor += list.length;
+  }
+  return dirty;
+}
+
+// Ask the wallet to sign a PSBT (base64) without broadcasting. Returns the
+// signed PSBT as a string (base64 or hex; inscribe.js accepts either).
+export async function signPsbt(id, psbtBase64, opts = {}) {
+  const provider = PROVIDERS.find((entry) => entry.id === id);
+  if (!provider) throw new Error("Unknown wallet");
+  if (typeof provider.signPsbt !== "function") throw new Error(`${provider.name} cannot sign PSBTs`);
+  return provider.signPsbt(psbtBase64, opts);
+}
+
+// Sign a plain message (BIP-322) with the connected wallet, to prove the seller
+// controls the address. Returns the signature string.
+export async function signMessage(id, address, message) {
+  const provider = PROVIDERS.find((entry) => entry.id === id);
+  if (!provider) throw new Error("Unknown wallet");
+  if (typeof provider.signMessage !== "function") throw new Error(`${provider.name} cannot sign messages`);
+  return provider.signMessage(address, message);
+}
+
+// The connection is kept in sessionStorage so it survives a page navigation
+// (e.g., opening the market page and coming back). It holds only public data —
+// the wallet id, its name, and the addresses — never a key. Signing still asks
+// the wallet every time. sessionStorage is per tab and is dropped when the tab
+// closes.
+const STORAGE_KEY = "seal.wallet";
+
+export function saveConnection(connection) {
+  try {
+    sessionStorage.setItem(STORAGE_KEY, JSON.stringify(connection));
+  } catch {
+    // Storage may be unavailable (private mode); the connection just won't persist.
+  }
+}
+
+export function loadConnection() {
+  try {
+    const raw = sessionStorage.getItem(STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed.id !== "string" || !Array.isArray(parsed.accounts)) return null;
+    return { id: parsed.id, name: String(parsed.name || ""), accounts: parsed.accounts.map(String) };
+  } catch {
+    return null;
+  }
+}
+
+export function clearConnection() {
+  try {
+    sessionStorage.removeItem(STORAGE_KEY);
+  } catch {
+    // Nothing to clear.
+  }
+}

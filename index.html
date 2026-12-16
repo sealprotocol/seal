@@ -1,0 +1,273 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>.seal — one inscription per Bitcoin block height</title>
+  <meta name="description" content="Only the first inscription is the seal. The picture is drawn from the block.">
+  <meta name="theme-color" content="#0e1116">
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="icon" href="/favicon.ico" sizes="any">
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content=".seal">
+  <meta property="og:title" content=".seal">
+  <meta property="og:description" content="Only the first inscription is the seal.">
+  <meta property="og:url" content="https://sealprotocol.art/">
+  <meta property="og:image" content="https://sealprotocol.art/og.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="0.seal, the seal of block 0">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:site" content="@sealprotocol">
+  <meta name="twitter:title" content=".seal">
+  <meta name="twitter:description" content="Only the first inscription is the seal.">
+  <meta name="twitter:image" content="https://sealprotocol.art/og.png">
+  <link rel="stylesheet" href="/css/app.css?v=98">
+</head>
+<body>
+  <header class="top">
+    <div>
+      <h1>
+        <a class="logo" href="/">
+          <pre aria-label=".seal">░░░░█▀▀░█▀▀░█▀█░█░░
+░░░░▀▀█░█▀▀░█▀█░█░░
+░▀░░▀▀▀░▀▀▀░▀░▀░▀▀▀</pre>
+        </a>
+      </h1>
+      <p class="tag">Only the first inscription is the seal.</p>
+    </div>
+    <div class="status">
+      <div class="meters">
+        <pre class="sigil" aria-label="Bitcoin"> ▄█▄▄▄▀▄&#10;█ █▄▄▄▀▄▀&#10;█ █▄▄▄▀▄▀&#10;▀▄█▄▄▄▀▄▀&#10;  ▀   ▀</pre>
+        <div class="pump" role="group" aria-label="Current fees, sat/vB">
+          <pre class="sigil" aria-hidden="true"> █▀▀▀▀▀█&#10; █▄███▄█&#10;   █  ▄▄&#10;   █▄▄▀&#10; ▄█   █▄</pre>
+          <p class="fee-now" id="fees" aria-live="polite">—</p>
+        </div>
+      </div>
+      <p class="live" id="live">connecting to blocks…</p>
+      <div class="wallet" id="wallet">
+        <a class="chip market" href="/market.html">Market</a>
+        <button type="button" class="chip" id="wallet-connect">Connect wallet</button>
+        <div class="wallet-menu" id="wallet-menu" role="menu" hidden></div>
+        <button type="button" class="wallet-address" id="wallet-address" hidden title="Copy address"></button>
+        <button type="button" class="chip" id="wallet-disconnect" hidden>Disconnect</button>
+      </div>
+      <p class="wallet-note" id="wallet-note" role="status" hidden></p>
+      <p class="wallet-note" id="inscribe-pending" role="status" hidden></p>
+    </div>
+  </header>
+
+  <main>
+    <section aria-labelledby="chain-title">
+      <div class="section-head">
+        <h2 id="chain-title">Recent seal blocks</h2>
+        <p>On the left, blocks still to be mined, with the fees waiting in the mempool. On the right, blocks already mined. A block crosses when it is found, and then its picture appears.</p>
+      </div>
+      <div class="chain" id="chain"></div>
+    </section>
+
+    <section aria-labelledby="map-title">
+      <div class="section-head">
+        <h2 id="map-title">Seal map</h2>
+        <p>Every block is a cell, in height order. A lit cell is a sealed block; the rest wait. Click a lit cell to read its seal, or an empty cell to inscribe it. Drag to pan, pinch to zoom, or use the buttons.</p>
+      </div>
+      <div class="map-tools">
+        <div class="map-legend" aria-hidden="true">
+          <span><i class="sealed"></i>Sealed</span>
+          <span><i class="sale"></i>For sale</span>
+          <span><i class="mine"></i>Yours</span>
+          <span><i class="empty"></i>Unsealed</span>
+        </div>
+        <div class="map-zoom" role="group" aria-label="Zoom">
+          <button type="button" class="chip" id="map-out" aria-label="Zoom out">−</button>
+          <button type="button" class="chip" id="map-fit">Fit</button>
+          <button type="button" class="chip" id="map-in" aria-label="Zoom in">+</button>
+        </div>
+      </div>
+      <p class="result" id="map-status" role="status"></p>
+      <div class="seal-map" id="seal-map">
+        <canvas id="seal-map-canvas" role="img" aria-label="Map of sealed blocks"></canvas>
+        <div class="map-tip" id="map-tip" hidden></div>
+      </div>
+      <p class="map-note" id="map-note" hidden></p>
+    </section>
+
+    <section aria-labelledby="your-title" id="your-section" hidden>
+      <div class="section-head">
+        <div class="your-head">
+          <h2 id="your-title">Your wallet</h2>
+          <button type="button" id="your-inscribe" class="inscribe" hidden>Inscribe selected (0)</button>
+        </div>
+        <p id="your-copy"></p>
+      </div>
+      <div class="your-tools">
+        <div class="filters" id="your-filters" role="group" aria-label="Filter your wallet">
+          <button type="button" class="chip on" data-your-filter="all" aria-pressed="true">All</button>
+          <button type="button" class="chip" data-your-filter="pairs" aria-pressed="false">Pairs</button>
+          <button type="button" class="chip" data-your-filter="bitmaps" aria-pressed="false">Bitmap only</button>
+          <button type="button" class="chip" data-your-filter="seals" aria-pressed="false">Seal only</button>
+        </div>
+        <button type="button" id="your-select-all" class="chip" hidden>Select all</button>
+      </div>
+      <p class="result" id="your-status" role="status"></p>
+      <div class="gallery wallet-gallery" id="your-wallet"></div>
+      <nav class="pages" id="your-pages" aria-label="Your wallet pages" hidden></nav>
+    </section>
+
+    <section aria-labelledby="made-title">
+      <div class="section-head">
+        <h2 id="made-title">Inscribed</h2>
+        <p id="made-copy">Only the first inscription of each text is valid. A later copy is not a seal. Click a seal to read its holder, its transaction, and the picture. The id links to the explorer.</p>
+      </div>
+      <div class="made-tools">
+        <div id="seal-tools">
+          <form id="find-form" class="find-row" role="search">
+            <label class="sr" for="find">Height</label>
+            <input id="find" name="find" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="height">
+          </form>
+          <div class="filters" role="group" aria-label="Filter">
+            <div class="recent" id="recent">
+              <button type="button" class="chip recent-toggle" id="recent-toggle" aria-haspopup="true" aria-expanded="false" aria-pressed="false">All <span class="caret" aria-hidden="true">▾</span></button>
+              <div class="recent-menu" id="recent-menu" role="menu" hidden>
+                <button type="button" class="chip" role="menuitemradio" data-filter="all" aria-checked="true">All</button>
+                <span class="menu-sep" role="separator"></span>
+                <button type="button" class="chip" role="menuitemradio" data-filter="era:5" aria-checked="false">5 circles</button>
+                <button type="button" class="chip" role="menuitemradio" data-filter="era:4" aria-checked="false">4 circles</button>
+                <button type="button" class="chip" role="menuitemradio" data-filter="era:3" aria-checked="false">3 circles</button>
+                <button type="button" class="chip" role="menuitemradio" data-filter="era:2" aria-checked="false">2 circles</button>
+                <button type="button" class="chip" role="menuitemradio" data-filter="era:1" aria-checked="false">1 circle</button>
+                <span class="menu-sep" role="separator"></span>
+                <button type="button" class="chip" role="menuitemradio" data-filter="latest" aria-checked="false">Latest</button>
+                <button type="button" class="chip" role="menuitemradio" data-filter="recent:10" aria-checked="false">Last 10</button>
+                <button type="button" class="chip" role="menuitemradio" data-filter="recent:25" aria-checked="false">Last 25</button>
+                <button type="button" class="chip" role="menuitemradio" data-filter="recent:50" aria-checked="false">Last 50</button>
+                <button type="button" class="chip" role="menuitemradio" data-filter="recent:100" aria-checked="false">Last 100</button>
+                <span class="menu-sep" role="separator"></span>
+                <button type="button" class="chip" role="menuitemradio" data-filter="oldest" aria-checked="false">Oldest first</button>
+                <button type="button" class="chip" role="menuitemradio" data-filter="height" aria-checked="false">By height</button>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="view-switch" role="group" aria-label="View">
+          <button type="button" class="chip on" data-view="grid" aria-pressed="true">Grid</button>
+          <button type="button" class="chip" data-view="list" aria-pressed="false">List</button>
+        </div>
+      </div>
+      <p class="result" id="find-result" role="status"></p>
+      <nav class="pages" id="pages" aria-label="Inscribed pages" hidden></nav>
+      <div class="gallery" id="made"></div>
+      <nav class="pages" id="pages-after" aria-label="Inscribed pages" hidden></nav>
+    </section>
+
+
+    <section aria-labelledby="inscribe-title">
+      <div class="section-head">
+        <h2 id="inscribe-title">Inscribe</h2>
+        <p>Free heights, newest first. Select up to 10. Each line is one inscription.</p>
+      </div>
+      <div class="free-tools">
+        <form id="free-form" class="find-row" role="search">
+          <label class="sr" for="free-from">From height</label>
+          <input id="free-from" name="from" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="from height">
+        </form>
+        <div class="filters" id="free-circles" role="group" aria-label="Circles">
+          <button type="button" class="chip on" data-free-era="all" aria-pressed="true">All</button>
+          <button type="button" class="chip" data-free-era="5" aria-pressed="false">5 circles</button>
+          <button type="button" class="chip" data-free-era="4" aria-pressed="false">4 circles</button>
+          <button type="button" class="chip" data-free-era="3" aria-pressed="false">3 circles</button>
+          <button type="button" class="chip" data-free-era="2" aria-pressed="false">2 circles</button>
+          <button type="button" class="chip" data-free-era="1" aria-pressed="false">1 circle</button>
+        </div>
+      </div>
+      <p class="result" id="free-note" role="status"></p>
+      <div id="free-summary" class="free-summary" hidden></div>
+      <div id="free-list" class="free-list"></div>
+      <div class="free-actions">
+        <button type="button" id="free-prev" class="chip">Prev</button>
+        <button type="button" id="free-next" class="chip">Next</button>
+        <button type="button" id="free-clear" class="chip" hidden>Clear</button>
+        <a id="free-inscribe" class="inscribe" hidden target="_blank" rel="noopener noreferrer">Inscribe</a>
+      </div>
+      <div id="inscribe-history" class="inscribe-history" hidden></div>
+    </section>
+
+    <section aria-labelledby="look-title">
+      <div class="section-head">
+        <h2 id="look-title">Picture of a block</h2>
+        <p>Any height that already exists. The picture is computed from that block.</p>
+      </div>
+      <form id="look-form" class="look-row">
+        <label class="sr" for="height">Height</label>
+        <input id="height" name="height" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="height, including 0">
+        <button type="submit">Show</button>
+      </form>
+      <p class="result" id="look-result" role="status"></p>
+      <div id="stage"></div>
+    </section>
+  </main>
+
+  <footer class="foot">
+    <a class="mark" href="https://x.com/sealprotocol" target="_blank" rel="noopener noreferrer" aria-label="X">
+      <pre aria-hidden="true">░█░█
+░▄▀▄
+░▀░▀</pre>
+    </a>
+    <a class="mark" href="https://github.com/sealprotocol/seal" target="_blank" rel="noopener noreferrer" aria-label="GitHub">
+      <pre aria-hidden="true">░█▀▀░▀█▀░▀█▀
+░█░█░░█░░░█░
+░▀▀▀░▀▀▀░░▀░</pre>
+    </a>
+    <a class="mark" href="https://medium.com/@sealprotocol/seal-one-inscription-per-bitcoin-block-height-a0626f19ea13" target="_blank" rel="noopener noreferrer" aria-label="Medium">
+      <pre aria-hidden="true">░█▀█▀█
+░█░█░█
+░▀░░░▀</pre>
+    </a>
+    <a class="mark" href="https://dev.to/sealprotocol/seal-one-inscription-per-bitcoin-block-height-4a6a" target="_blank" rel="noopener noreferrer" aria-label="dev.to">
+      <pre aria-hidden="true">░█▀█░█▀▀░▀░▀
+░█░█░█▀▀░▀░▀
+░▀▀▀░▀▀▀░░▀░</pre>
+    </a>
+    <a class="foot-link" href="/how/">How a .seal works</a>
+    <a class="foot-link" href="/market.html">Market</a>
+  </footer>
+
+  <dialog id="seal-dialog" class="seal-dialog" aria-labelledby="seal-dialog-title">
+    <div class="seal-dialog-bar">
+      <button type="button" class="chip" id="seal-dialog-close">Close</button>
+    </div>
+    <div id="seal-dialog-body"></div>
+  </dialog>
+
+  <dialog id="list-dialog" class="seal-dialog" aria-labelledby="list-dialog-title">
+    <div class="seal-dialog-bar">
+      <button type="button" class="chip" id="list-dialog-close">Close</button>
+    </div>
+    <div id="list-dialog-body"></div>
+  </dialog>
+
+  <dialog id="bitmap-dialog" class="seal-dialog" aria-labelledby="bitmap-dialog-title">
+    <div class="seal-dialog-bar">
+      <button type="button" class="chip" id="bitmap-dialog-close">Close</button>
+    </div>
+    <div id="bitmap-dialog-body"></div>
+  </dialog>
+
+  <dialog id="melt-teaser-dialog" class="seal-dialog melt-teaser" aria-labelledby="melt-teaser-title">
+    <div class="seal-dialog-bar">
+      <button type="button" class="chip" id="melt-teaser-close">Close</button>
+    </div>
+    <div id="melt-teaser-body"></div>
+  </dialog>
+
+  <dialog id="inscribe-dialog" class="seal-dialog" aria-labelledby="inscribe-dialog-title">
+    <div class="seal-dialog-bar">
+      <button type="button" class="chip" id="inscribe-dialog-close">Close</button>
+    </div>
+    <div id="inscribe-dialog-body"></div>
+  </dialog>
+
+  <script type="module" src="/js/app.js?v=210"></script>
+</body>
+</html>

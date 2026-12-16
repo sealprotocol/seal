@@ -1,0 +1,19 @@
+[Unit]
+Description=SEAL market listing API
+After=network.target
+
+[Service]
+Type=simple
+User=sealprotocol
+Group=sealprotocol
+Environment=SEAL_FILE=/srv/sealprotocol/www/seals.json
+Environment=SEAL_LISTINGS=/srv/sealprotocol/www/listings.json
+Environment=SEAL_MARKET_HOST=127.0.0.1
+Environment=SEAL_MARKET_PORT=8791
+EnvironmentFile=-/etc/sealprotocol/market.env
+ExecStart=/srv/sealprotocol/market-venv/bin/python -u /srv/sealprotocol/market.py
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

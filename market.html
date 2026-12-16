@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>.seal — market</title>
+  <meta name="description" content="Seals and bitmaps for sale. Each changes holder; the protocol sets no price.">
+  <meta name="theme-color" content="#0e1116">
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="icon" href="/favicon.ico" sizes="any">
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+  <link rel="stylesheet" href="/css/app.css?v=98">
+</head>
+<body>
+  <header class="top">
+    <div>
+      <h1>
+        <a class="logo" href="/">
+          <pre aria-label=".seal">░░░░█▀▀░█▀▀░█▀█░█░░
+░░░░▀▀█░█▀▀░█▀█░█░░
+░▀░░▀▀▀░▀▀▀░▀░▀░▀▀▀</pre>
+        </a>
+      </h1>
+      <p class="tag">Market — a seal or a bitmap changes holder.</p>
+    </div>
+    <div class="status">
+      <div class="wallet" id="wallet">
+        <a class="chip market" href="/">Home</a>
+        <button type="button" class="chip" id="wallet-connect">Connect wallet</button>
+        <div class="wallet-menu" id="wallet-menu" role="menu" hidden></div>
+        <button type="button" class="wallet-address" id="wallet-address" hidden title="Copy address"></button>
+        <button type="button" class="chip" id="wallet-disconnect" hidden>Disconnect</button>
+      </div>
+      <p class="wallet-note" id="wallet-note" role="status" hidden></p>
+    </div>
+  </header>
+
+  <main>
+    <section aria-labelledby="sale-title">
+      <div class="section-head">
+        <h2 id="sale-title">For sale</h2>
+        <p>Seals and bitmaps listed by their holders. The seller signs once and can leave; the buyer pays the price and receives the same inscription. A later copy of the text is not for sale. The protocol sets no price.</p>
+      </div>
+      <div class="made-tools">
+        <div class="kind-switch" id="market-kind" role="group" aria-label="Kind">
+          <button type="button" class="kind on" data-market-kind="seal" aria-pressed="true">seal</button>
+          <button type="button" class="kind" data-market-kind="bitmap" aria-pressed="false">bitmap</button>
+        </div>
+        <div class="filters" role="group" aria-label="Filter">
+          <div class="recent" id="market-recent">
+            <button type="button" class="chip recent-toggle" id="market-recent-toggle" aria-haspopup="true" aria-expanded="false" aria-pressed="false">All <span class="caret" aria-hidden="true">▾</span></button>
+            <div class="recent-menu" id="market-recent-menu" role="menu" hidden></div>
+          </div>
+        </div>
+        <div class="view-switch" id="market-view" role="group" aria-label="View">
+          <button type="button" class="chip on" data-market-view="grid" aria-pressed="true">Grid</button>
+          <button type="button" class="chip" data-market-view="list" aria-pressed="false">List</button>
+        </div>
+      </div>
+      <p class="result" id="market-status" role="status"></p>
+      <div class="gallery" id="market-made"></div>
+    </section>
+  </main>
+
+  <footer class="foot">
+    <a class="foot-link" href="/">Back to .seal</a>
+    <a class="foot-link" href="/how/">How a .seal works</a>
+  </footer>
+
+  <script type="module" src="/js/market.js?v=13"></script>
+</body>
+</html>
