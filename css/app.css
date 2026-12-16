@@ -1163,6 +1163,29 @@ body.has-tray { padding-bottom: 72px; }
   margin-top: 14px;
 }
 .inscribe-actions .inscribe { margin-top: 0; }
+.inscribe-progress {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 10px 0 0;
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--orange);
+}
+.inscribe-progress[hidden] { display: none; }
+.inscribe-progress-track {
+  display: block;
+  height: 4px;
+  background: var(--line);
+  overflow: hidden;
+}
+.inscribe-progress-fill {
+  display: block;
+  height: 100%;
+  width: 0;
+  background: var(--orange);
+  transition: width 0.3s ease;
+}
 
 /* Inscribe dialog: the market dropdown (UniSat, Ordinals Wallet, Satflow, OKX). */
 .inscribe-market { position: relative; display: inline-block; }

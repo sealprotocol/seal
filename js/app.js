@@ -3089,6 +3089,7 @@ function inscribeDialogHtml(heights) {
     <p class="facts">These texts will be inscribed exactly as shown. Only the first inscription of each text is a seal. Remove any you don't want, then inscribe.</p>
     ${leatherNote}
     <ul class="inscribe-list">${list}</ul>
+    <p class="inscribe-progress" id="inscribe-dialog-progress" hidden></p>
     <p class="result" id="inscribe-dialog-status" role="status"></p>
     <div class="inscribe-actions">
       ${action}
@@ -3249,14 +3250,32 @@ inscribeDialogBody.addEventListener("click", async (event) => {
     .map(Number)
     .filter((n) => Number.isInteger(n));
   const status = document.querySelector("#inscribe-dialog-status");
+  const progress = document.querySelector("#inscribe-dialog-progress");
+  const total = heights.length;
   walletButton.disabled = true;
   let failed = false;
-  for (const height of heights) {
+  let done = 0;
+  for (let index = 0; index < total; index += 1) {
+    const height = heights[index];
+    if (progress && total > 1) {
+      progress.hidden = false;
+      progress.innerHTML = `<span>${index + 1} / ${total} · ${escapeText(`${height}.seal`)}</span><span class="inscribe-progress-track"><span class="inscribe-progress-fill" style="width:${Math.round((index / total) * 100)}%"></span></span>`;
+    }
     await inscribeWithWallet(height, status);
     if (status && status.classList.contains("bad")) {
       failed = true;
       break;
     }
+    done += 1;
+    if (progress && total > 1) {
+      const fill = progress.querySelector(".inscribe-progress-fill");
+      if (fill) fill.style.width = `${Math.round((done / total) * 100)}%`;
+    }
+  }
+  if (progress && total > 1) {
+    progress.innerHTML = failed
+      ? `<span>Stopped at ${done} of ${total}.</span>`
+      : `<span>Done ${done} of ${total}.</span>`;
   }
   walletButton.disabled = false;
   // On success the heights are no longer free and the history keeps the
