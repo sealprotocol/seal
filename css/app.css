@@ -1196,6 +1196,38 @@ body.has-tray { padding-bottom: 72px; }
   transition: width 0.3s ease;
 }
 
+.inscribe-progress-fill {
+  display: block;
+  height: 100%;
+  width: 0;
+  background: var(--orange);
+  transition: width 0.3s ease;
+}
+
+/* Inscribe modal: fee-rate selector (presets + custom). */
+.inscribe-fee {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 12px 0 0;
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--muted);
+}
+.inscribe-fee .chip.on { border-color: var(--orange); color: var(--orange); }
+.inscribe-fee label.chip { display: inline-flex; align-items: center; gap: 4px; }
+.inscribe-fee input {
+  width: 56px;
+  background: transparent;
+  border: 0;
+  color: var(--text);
+  font-family: var(--mono);
+  font-size: 12px;
+  padding: 0 2px;
+}
+.inscribe-fee input:focus { outline: none; color: var(--orange); }
+
 /* Inscribe dialog: the market dropdown (UniSat, Ordinals Wallet, Satflow, OKX). */
 .inscribe-market { position: relative; display: inline-block; }
 .inscribe-market .caret {

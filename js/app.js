@@ -1700,7 +1700,7 @@ async function inscribeWithWallet(heights, target) {
   }
   const texts = unique.map((h) => `${h}.seal`);
   const batch = unique.length > 1;
-  const rate = Math.max(1, Math.round(Number(nextFeeRate) || 1));
+  const rate = selectedFeeRate();
   show("result", batch ? `Preparing ${unique.length} inscriptions…` : "Preparing the inscription…");
   try {
     const mod = await import("./inscribe.js?v=10");
@@ -2076,6 +2076,18 @@ function feeLine(value, label) {
 
 let feesReady = false;
 let nextFeeRate = 0;
+let feeRates = { fast: 0, halfHour: 0, hour: 0 };
+let inscribeFeeMode = (() => { try { return localStorage.getItem("seal.fee.mode") || "fast"; } catch { return "fast"; } })();
+let inscribeFeeCustom = (() => { try { return Math.max(1, Number(localStorage.getItem("seal.fee.custom")) || 0); } catch { return 0; } })();
+
+function selectedFeeRate() {
+  const fallback = Math.max(1, Math.round(Number(nextFeeRate) || 1));
+  if (inscribeFeeMode === "custom") {
+    return Math.max(1, Math.min(10000, Math.round(Number(inscribeFeeCustom) || fallback)));
+  }
+  const value = Number(feeRates[inscribeFeeMode]);
+  return Math.max(1, Math.round(Number.isFinite(value) && value > 0 ? value : fallback));
+}
 
 async function reloadFees() {
   try {
@@ -2097,7 +2109,12 @@ async function reloadFees() {
         hourFee: pick("6", "3"),
       };
     }
-    nextFeeRate = Number(fees.fastestFee) || 0;
+    feeRates = {
+      fast: Number(fees.fastestFee) || 0,
+      halfHour: Number(fees.halfHourFee) || 0,
+      hour: Number(fees.hourFee) || 0,
+    };
+    nextFeeRate = feeRates.fast;
     feesEl.innerHTML = [
       feeLine(fees.fastestFee, "next"),
       feeLine(fees.halfHourFee, "30m"),
@@ -3115,6 +3132,16 @@ function inscribeDialogHtml(heights) {
   const leatherNote = connected?.id === "leather"
     ? `<p class="facts on">Leather ended Ordinals support on May 18, 2026: it treats every coin as plain bitcoin and won't protect inscribed coins. Our server-side check (UniSat + blockspace.to) still filters them before building the transaction.</p>`
     : "";
+  const feeRow = connected ? (() => {
+    const presets = [["fast", "Fast", feeRates.fast], ["halfHour", "30m", feeRates.halfHour], ["hour", "1h", feeRates.hour]];
+    const chips = presets.map(([key, label, value]) => `<button type="button" class="chip${inscribeFeeMode === key ? " on" : ""}" data-fee-mode="${key}">${label} ${value || "—"}</button>`).join("");
+    const customValue = inscribeFeeCustom || feeRates.halfHour || 1;
+    return `<div class="inscribe-fee" role="group" aria-label="Fee rate">
+      <span class="inscribe-fee-label">Fee</span>
+      ${chips}
+      <label class="chip${inscribeFeeMode === "custom" ? " on" : ""}"><input type="number" id="fee-custom" min="1" max="10000" step="1" value="${customValue}" data-fee-custom> <span>sat/vB</span></label>
+    </div>`;
+  })() : "";
   const heading = ordered.length
     ? `Inscribe ${ordered.length} ${ordered.length === 1 ? "seal" : "seals"}`
     : "Recent inscriptions";
@@ -3128,6 +3155,7 @@ function inscribeDialogHtml(heights) {
     ${ordered.length ? `<ul class="inscribe-list">${list}</ul>` : ""}
     <p class="inscribe-progress" id="inscribe-dialog-progress" hidden></p>
     <p class="result" id="inscribe-dialog-status" role="status"></p>
+    ${feeRow}
     ${ordered.length ? `<div class="inscribe-actions">
       ${action}
       <button type="button" class="chip" id="inscribe-dialog-cancel">Cancel</button>
@@ -3232,6 +3260,20 @@ window.addEventListener("resize", () => {
   if (menu && !menu.hidden) placeInscribeMarketMenu();
 });
 
+inscribeDialogBody.addEventListener("input", (event) => {
+  const input = event.target.closest("[data-fee-custom]");
+  if (!input) return;
+  const value = Math.max(1, Math.min(10000, Math.round(Number(input.value) || 1)));
+  inscribeFeeCustom = value;
+  inscribeFeeMode = "custom";
+  try {
+    localStorage.setItem("seal.fee.mode", "custom");
+    localStorage.setItem("seal.fee.custom", String(value));
+  } catch {}
+  for (const button of inscribeDialogBody.querySelectorAll("[data-fee-mode]")) button.classList.remove("on");
+  input.closest("label")?.classList.add("on");
+});
+
 inscribeDialog.addEventListener("close", () => setInscribeMarketMenu(false));
 
 inscribeDialogBody.addEventListener("click", async (event) => {
@@ -3246,6 +3288,17 @@ inscribeDialogBody.addEventListener("click", async (event) => {
     renderFree();
     renderYourWallet();
     refreshInscribeDialog();
+    return;
+  }
+  const feeButton = event.target.closest("[data-fee-mode]");
+  if (feeButton) {
+    inscribeFeeMode = feeButton.dataset.feeMode;
+    try { localStorage.setItem("seal.fee.mode", inscribeFeeMode); } catch {}
+    for (const button of inscribeDialogBody.querySelectorAll("[data-fee-mode]")) {
+      button.classList.toggle("on", button.dataset.feeMode === inscribeFeeMode);
+    }
+    const customLabel = inscribeDialogBody.querySelector("[data-fee-custom]")?.closest("label");
+    if (customLabel) customLabel.classList.toggle("on", inscribeFeeMode === "custom");
     return;
   }
   if (event.target.closest("#inscribe-dialog-markets")) {
