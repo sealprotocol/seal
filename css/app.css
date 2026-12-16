@@ -685,32 +685,24 @@ button.chip.on {
 }
 .seal.pair .pair-badge {
   position: absolute;
-  top: 8px;
-  left: 8px;
+  top: 4px;
+  left: 4px;
   z-index: 3;
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  padding: 4px 9px;
-  border-radius: 999px;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
   background: var(--orange);
   color: #1a1206;
   font-size: 11px;
-  font-weight: 700;
+  font-weight: 800;
   animation: pair-pulse 1.6s ease-in-out infinite;
 }
 .seal.pair .pair-badge i {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 13px;
-  height: 13px;
-  border-radius: 50%;
-  background: #1a1206;
-  color: var(--orange);
   font-style: normal;
-  font-size: 9px;
-  font-weight: 800;
+  line-height: 1;
 }
 @keyframes pair-aurora {
   0% { background-position: 0% 50%, 0% 50%; }
@@ -728,10 +720,6 @@ button.chip.on {
 @keyframes pair-pulse {
   0%, 100% { transform: scale(1); box-shadow: 0 0 0 0 rgba(247, 147, 26, 0.55); }
   50% { transform: scale(1.08); box-shadow: 0 0 0 9px rgba(247, 147, 26, 0); }
-}
-@media (max-width: 700px) {
-  .seal.pair .pair-badge { padding: 3px; gap: 0; }
-  .seal.pair .pair-badge .pair-badge-text { display: none; }
 }
 @media (prefers-reduced-motion: reduce) {
   .seal.pair, .seal.pair * { animation: none !important; transition: none !important; }
