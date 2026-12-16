@@ -999,6 +999,12 @@ const freeInscribe = document.querySelector("#free-inscribe");
 const freeSelected = new Set();
 const freeBlocks = new Map();
 const freeMiss = new Set();
+const inscribeTray = document.querySelector("#inscribe-tray");
+const trayItems = document.querySelector("#tray-items");
+const trayCount = document.querySelector("#tray-count");
+const trayInscribe = document.querySelector("#tray-inscribe");
+const trayClear = document.querySelector("#tray-clear");
+let traySeen = 0;
 const recentlyTaken = new Map();
 let sealsSeen = false;
 let pendingSeen = false;
@@ -1254,6 +1260,7 @@ function renderFreeSummary(count, ordered) {
 }
 
 function renderFree() {
+  renderTray();
   const taken = takenHeights();
   const before = freeSelected.size;
   for (const height of freeSelected) {
@@ -1438,6 +1445,56 @@ freeInscribe?.addEventListener("click", (event) => {
 // cards, so the selected heights are reviewed and inscribed in one place.
 yourInscribe?.addEventListener("click", () => {
   if (freeSelected.size) openInscribeDialog();
+});
+
+// Sticky tray: the current Inscribe selection, visible while a wallet is
+// connected. It mirrors the cards and the Inscribe section; the Inscribe
+// button opens the same modal, so the selection is always in view.
+function renderTray() {
+  if (!inscribeTray) return;
+  const ordered = [...freeSelected].sort((a, b) => a - b);
+  const show = Boolean(connected) && ordered.length > 0;
+  inscribeTray.hidden = !show;
+  document.body.classList.toggle("has-tray", show);
+  if (!show) {
+    traySeen = 0;
+    return;
+  }
+  trayItems.innerHTML = ordered.map((height) => {
+    const name = Number(height).toLocaleString("en-US", { useGrouping: false });
+    const block = knownFreeBlock(height);
+    const picture = block ? glyphImage(block) : "";
+    return `<button type="button" class="tray-item" data-tray-remove="${height}" title="Remove ${name}.seal"><span class="tray-glyph">${picture}</span>${name}.seal <span class="tray-x" aria-hidden="true">✕</span></button>`;
+  }).join("");
+  trayCount.textContent = `${ordered.length} selected`;
+  trayInscribe.textContent = ordered.length === 1 ? "Inscribe" : `Inscribe (${ordered.length})`;
+  if (ordered.length !== traySeen) {
+    inscribeTray.classList.remove("pop");
+    void inscribeTray.offsetWidth;
+    inscribeTray.classList.add("pop");
+    traySeen = ordered.length;
+  }
+}
+
+trayInscribe?.addEventListener("click", () => {
+  if (freeSelected.size) openInscribeDialog();
+});
+
+trayClear?.addEventListener("click", () => {
+  freeSelected.clear();
+  saveFreeSelection();
+  renderFree();
+  renderYourWallet();
+});
+
+trayItems?.addEventListener("click", (event) => {
+  const button = event.target.closest("[data-tray-remove]");
+  if (!button) return;
+  freeSelected.delete(Number(button.dataset.trayRemove));
+  saveFreeSelection();
+  renderFree();
+  renderYourWallet();
+  if (inscribeDialog.open) refreshInscribeDialog();
 });
 
 function showBlock(block) {
@@ -2077,6 +2134,7 @@ function updateYourFilters(allCount, pairs, bitmapOnly, sealOnly) {
 }
 
 function renderYourWallet() {
+  renderTray();
   if (!connected) return;
   const addresses = new Set(connected.accounts);
   const mine = yourSeals();
@@ -3484,6 +3542,7 @@ walletDisconnect.addEventListener("click", () => {
   clearConnection();
   setWalletMenu(false);
   paintWallet();
+  renderTray();
 });
 
 let copyTimer = 0;

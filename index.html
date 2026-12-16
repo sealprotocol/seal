@@ -23,7 +23,7 @@
   <meta name="twitter:title" content=".seal">
   <meta name="twitter:description" content="Only the first inscription is the seal.">
   <meta name="twitter:image" content="https://sealprotocol.art/og.png">
-  <link rel="stylesheet" href="/css/app.css?v=106">
+  <link rel="stylesheet" href="/css/app.css?v=107">
 </head>
 <body>
   <header class="top">
@@ -264,6 +264,15 @@
     <div id="melt-teaser-body"></div>
   </dialog>
 
+  <div id="inscribe-tray" class="inscribe-tray" hidden>
+    <div class="tray-items" id="tray-items"></div>
+    <div class="tray-actions">
+      <span class="tray-count" id="tray-count"></span>
+      <button type="button" class="inscribe" id="tray-inscribe">Inscribe</button>
+      <button type="button" class="chip" id="tray-clear">Clear</button>
+    </div>
+  </div>
+
   <dialog id="inscribe-dialog" class="seal-dialog" aria-labelledby="inscribe-dialog-title">
     <div class="seal-dialog-bar">
       <button type="button" class="chip" id="inscribe-dialog-close">Close</button>
@@ -271,6 +280,6 @@
     <div id="inscribe-dialog-body"></div>
   </dialog>
 
-  <script type="module" src="/js/app.js?v=222"></script>
+  <script type="module" src="/js/app.js?v=223"></script>
 </body>
 </html>
