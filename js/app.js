@@ -1,6 +1,6 @@
 import { bitmapSvg, logTxSize } from "./bitmap.js?v=6";
 import { figureBits, glyphSvg } from "./glyph.js?v=11";
-import { allWallets, availableWallets, clearConnection, connectWallet, getAddresses, getDirtyOutpoints, isMobileDevice, loadConnection, saveConnection, signMessage, signPsbt } from "./wallet.js?v=17";
+import { allWallets, availableWallets, clearConnection, connectWallet, getAddresses, getDirtyOutpoints, isMobileDevice, loadConnection, saveConnection, signMessage, signPsbt } from "./wallet.js?v=18";
 import { cancelMessage, listingKey, listMessage, loadBtcPrice, loadListings, postJson } from "./market-lib.js?v=5";
 
 const MEMPOOLS = [

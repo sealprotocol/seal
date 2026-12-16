@@ -207,9 +207,15 @@ const PROVIDERS = [
       throw new Error("TAP Wallet has no account method");
     },
     // TAP Wallet exposes a single active address. It must be Taproot to inscribe.
+    // Use getAccounts (SAFE, no approval prompt) so we don't open a second
+    // connect dialog right after connectWallet; only fall back to
+    // requestAccounts if getAccounts returns nothing.
     addresses: async () => {
       const t = window.tapprotocol;
-      const accounts = typeof t.requestAccounts === "function" ? await t.requestAccounts() : await t.getAccounts();
+      let accounts = typeof t.getAccounts === "function" ? await t.getAccounts() : null;
+      if (!accounts || !accounts.length) {
+        accounts = typeof t.requestAccounts === "function" ? await t.requestAccounts() : await t.getAccounts();
+      }
       const address = accounts?.[0];
       if (!address) throw new Error("TAP Wallet returned no address");
       const pubkey = typeof t.getPublicKey === "function" ? await t.getPublicKey() : "";
@@ -218,8 +224,19 @@ const PROVIDERS = [
     signPsbt: async (psbtBase64, { address, indices } = {}) => {
       const t = window.tapprotocol;
       if (typeof t.signPsbt !== "function") throw new Error("TAP Wallet cannot sign PSBTs");
-      const toSignInputs = (indices || []).map((index) => ({ index, address }));
-      return await t.signPsbt(base64ToHex(psbtBase64), { autoFinalized: false, toSignInputs });
+      // TAP's TransactionSigningOptions uses `inputForSigns` (not UniSat's
+      // `toSignInputs`); the sign screen enables the button only when this list
+      // is non-empty, otherwise the confirm dialog is stuck. The canonical PSBT
+      // form is hex; fall back to base64 only for the mobile "Argument must be
+      // a Buffer" error (some mobile builds).
+      const inputForSigns = (indices || []).map((index) => ({ index, address }));
+      const options = { autoFinalized: false, inputForSigns };
+      try {
+        return await t.signPsbt(base64ToHex(psbtBase64), options);
+      } catch (error) {
+        if (!/buffer/i.test(error?.message || "")) throw error;
+        return await t.signPsbt(psbtBase64, options);
+      }
     },
     signMessage: async (address, message) => {
       const t = window.tapprotocol;

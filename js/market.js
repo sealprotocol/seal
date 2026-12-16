@@ -4,7 +4,7 @@
 
 import { bitmapSvg } from "./bitmap.js?v=6";
 import { glyphSvg } from "./glyph.js?v=11";
-import { allWallets, availableWallets, clearConnection, connectWallet, isMobileDevice, loadConnection, saveConnection } from "./wallet.js?v=17";
+import { allWallets, availableWallets, clearConnection, connectWallet, isMobileDevice, loadConnection, saveConnection } from "./wallet.js?v=18";
 import { listingKind, loadListings, loadBtcPrice, usdForSats } from "./market-lib.js?v=5";
 
 const marketMade = document.querySelector("#market-made");
