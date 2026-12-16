@@ -999,6 +999,7 @@ const freeInscribe = document.querySelector("#free-inscribe");
 const freeSelected = new Set();
 const freeBlocks = new Map();
 const freeMiss = new Set();
+const freeBlockPending = new Set();
 const inscribeTray = document.querySelector("#inscribe-tray");
 const trayItems = document.querySelector("#tray-items");
 const trayCount = document.querySelector("#tray-count");
@@ -1505,11 +1506,7 @@ function toggleSealFromCard(height) {
   const value = Number(height);
   if (!Number.isInteger(value) || value < 0) return;
   if (freeSelected.has(value)) {
-    freeSelected.delete(value);
-    saveFreeSelection();
-    renderFree();
-    renderYourWallet();
-    if (inscribeDialog.open) refreshInscribeDialog();
+    dissolveSealFromCard(value);
     return;
   }
   if (freeSelected.size >= FREE_CAP) {
@@ -1521,6 +1518,35 @@ function toggleSealFromCard(height) {
   renderFree();
   renderYourWallet();
   playSealEntropy(value);
+}
+
+// Deselect from a card: the seal dissolves back into the hex codes, then the
+// height leaves the selection. The card keeps the border until the end.
+function dissolveSealFromCard(height) {
+  const value = Number(height);
+  const card = yourWallet.querySelector(`.wallet-block[data-height="${value}"]`);
+  const slot = card?.querySelector(".wb-slot.wb-seal.selected");
+  const finish = () => {
+    freeSelected.delete(value);
+    saveFreeSelection();
+    renderFree();
+    renderYourWallet();
+    if (inscribeDialog.open) refreshInscribeDialog();
+  };
+  if (!slot || !slot.querySelector("img.glyph")) {
+    finish();
+    return;
+  }
+  slot.classList.remove("seal-forming", "assembled");
+  slot.classList.add("seal-dissolving");
+  const overlay = document.createElement("span");
+  overlay.className = "entropy";
+  overlay.setAttribute("aria-hidden", "true");
+  slot.appendChild(overlay);
+  entropyScramble(overlay, () => {
+    overlay.classList.add("done");
+    setTimeout(finish, 450);
+  });
 }
 
 // The seal picture assembles from a grid of random hex codes: the codes churn,
@@ -1549,7 +1575,7 @@ function entropyScramble(overlay, onDone) {
     }
   };
   tick();
-  timer = setInterval(tick, 40);
+  timer = setInterval(tick, 55);
 }
 
 // A newly found block in the hero: the seal assembles once from the hex codes,
@@ -2330,6 +2356,16 @@ function renderYourWallet() {
   yourPage = Math.min(Math.max(yourPage, 1), pages);
   const start = (yourPage - 1) * YOUR_PAGE_SIZE;
   const shown = list.slice(start, start + YOUR_PAGE_SIZE);
+  // A selected height shows the seal preview, so its block is needed even if
+  // the wallet only holds the bitmap. Fetch it once, then repaint.
+  for (const height of shown) {
+    if (!freeSelected.has(height) || freeBlocks.has(height) || freeBlockPending.has(height)) continue;
+    freeBlockPending.add(height);
+    blockByHeight(height).then((block) => {
+      freeBlockPending.delete(height);
+      if (block && storeFreeBlock(block)) renderYourWallet();
+    }).catch(() => freeBlockPending.delete(height));
+  }
   const stale = shown.filter((height) => !marketBitmapFresh(height));
   if (stale.length) refreshMarketBitmaps(stale);
   yourWallet.innerHTML = shown.map((height) => walletEntry(height, addresses)).join("");
@@ -2447,7 +2483,10 @@ function walletEntry(height, addresses) {
     const label = holdsSeal ? `${height}.seal` : "held elsewhere";
     sealSlot = `<div class="wb-slot wb-seal ${state}" data-seal-height="${height}" tabindex="0" role="button">${glyph}<span class="wb-label">${label}</span></div>`;
   } else {
-    sealSlot = `<div class="wb-slot wb-seal none${selectedForInscribe ? " selected" : ""}"><span class="wb-empty">no seal</span><span class="wb-label">not inscribed</span></div>`;
+    const preview = selectedForInscribe ? knownFreeBlock(height) : null;
+    sealSlot = preview
+      ? `<div class="wb-slot wb-seal none selected">${glyphImage(preview)}<span class="wb-label">${height}.seal</span></div>`
+      : `<div class="wb-slot wb-seal none${selectedForInscribe ? " selected" : ""}"><span class="wb-empty">no seal</span><span class="wb-label">not inscribed</span></div>`;
   }
 
   let bitmapSlot;

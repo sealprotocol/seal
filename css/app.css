@@ -458,9 +458,16 @@ button.chip.on {
   opacity: 0;
   transform: scale(0.86);
   filter: blur(3px);
-  transition: opacity 0.5s ease, transform 0.5s ease, filter 0.5s ease;
+  transition: opacity 0.7s ease, transform 0.7s ease, filter 0.7s ease;
 }
 .seal-forming.assembled .glyph { opacity: 1; transform: none; filter: none; }
+/* Deselect: the seal dissolves back into the codes, then disappears. */
+.seal-dissolving .glyph {
+  opacity: 0;
+  transform: scale(1.08);
+  filter: blur(4px);
+  transition: opacity 0.7s ease, transform 0.7s ease, filter 0.7s ease;
+}
 .entropy {
   position: absolute;
   inset: 0;
@@ -478,7 +485,7 @@ button.chip.on {
   white-space: pre;
   pointer-events: none;
   opacity: 0.9;
-  transition: opacity 0.4s ease;
+  transition: opacity 0.5s ease;
 }
 .entropy.done { opacity: 0; }
 /* Hero: the just-found block, after assembling, pulses once or twice. */
