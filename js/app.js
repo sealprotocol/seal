@@ -1724,7 +1724,7 @@ function paintWaiting(pending) {
 function dataImage(svg, alt) {
   const compact = svg.replace(/\s+/g, " ").trim();
   const src = `data:image/svg+xml,${encodeURIComponent(compact)}`;
-  return `<img class="glyph" src="${src}" alt="${alt}" width="160" height="160" draggable="false">`;
+  return `<img class="glyph bitmap" src="${src}" alt="${alt}" width="160" height="160" draggable="false">`;
 }
 
 

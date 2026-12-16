@@ -1290,6 +1290,15 @@ button.inscribe:disabled:hover { filter: none; }
 
 .seal-dialog-top svg, .seal-dialog-top .glyph { width: 100%; height: auto; display: block; }
 
+/* A bitmap's aspect ratio varies (a block with few tx is tall); keep it inside a
+   square box instead of stretching the dialog. */
+.seal-dialog-top .glyph.bitmap,
+.pair-face .glyph.bitmap {
+  aspect-ratio: 1;
+  object-fit: contain;
+}
+.wb-slot .glyph.bitmap { object-fit: contain; }
+
 .seal-dialog h3 {
   margin: 0;
   font-family: var(--mono);
