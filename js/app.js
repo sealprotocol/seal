@@ -1565,8 +1565,10 @@ function playChainEntropy(slot) {
     overlay.classList.add("done");
     slot.classList.add("assembled");
     setTimeout(() => overlay.remove(), 500);
-    setTimeout(() => slot.classList.add("wow"), 560);
-    setTimeout(() => slot.classList.remove("wow", "seal-forming", "assembled"), 560 + 2400 * 3 + 300);
+    setTimeout(() => {
+      slot.classList.add("wow");
+      slot.classList.remove("seal-forming", "assembled");
+    }, 560);
   });
 }
 
@@ -1848,9 +1850,12 @@ function paintChain(blocks, pending) {
   const waiting = waitingBlocks(pending);
   const mined = blocks.slice(0, 6).map((block, index) => {
     const fresh = arrived && index === 0;
+    const pulsing = !fresh && Number(block.height) === pulsingHeight;
     const picture = fresh
       ? `<span class="chain-glyph" data-entropy-height="${block.height}">${glyphImage(block)}</span>`
-      : glyphImage(block);
+      : pulsing
+        ? `<span class="chain-glyph wow">${glyphImage(block)}</span>`
+        : glyphImage(block);
     return `
     <article class="block${fresh ? " arriving" : ""}">
       ${picture}
@@ -1875,9 +1880,10 @@ function paintChain(blocks, pending) {
     if (img.complete) return;
     img.addEventListener("load", centerGate, { once: true });
   });
-  // A newly found block assembles once from the hex codes, pulses, then stays
-  // like the other blocks. Everyone sees it; no wallet needed.
+  // A newly found block assembles once from the hex codes, then keeps a slow
+  // pulse until the next block arrives. Everyone sees it; no wallet needed.
   if (arrived) {
+    pulsingHeight = Number(blocks[0]?.height) || 0;
     const slot = chainEl.querySelector("[data-entropy-height]");
     if (slot) playChainEntropy(slot);
   }
@@ -1927,6 +1933,7 @@ function centerGate() {
 
 let latestBlocks = [];
 let seenTip = 0;
+let pulsingHeight = 0;
 let gateCentered = false;
 let tipBusy = false;
 
