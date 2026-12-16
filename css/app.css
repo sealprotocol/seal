@@ -1151,7 +1151,8 @@ body.has-tray { padding-bottom: 72px; }
     padding-bottom: calc(10px + env(safe-area-inset-bottom));
   }
   .tray-items { flex: 1 1 100%; order: 1; }
-  .tray-actions { flex: 1 1 100%; order: 2; justify-content: flex-end; }
+  .tray-actions { flex: 1 1 100%; order: 2; justify-content: center; position: relative; }
+  .tray-actions #tray-clear { position: absolute; right: 0; }
 }
 @media (max-width: 560px) { .tray-count { display: none; } }
 .inscribe-actions {
