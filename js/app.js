@@ -1527,6 +1527,49 @@ function toggleSealFromCard(height) {
 // the glyph fades in behind them, then the codes dissolve. The picture is the
 // same one glyphSvg draws from the block; if the block is not loaded yet, fetch
 // it once and play when it arrives (the label alone shows if it cannot).
+// Shared: churn random hex codes in the overlay, then call onDone.
+function entropyScramble(overlay, onDone) {
+  const chars = "0123456789abcdef";
+  const cols = 8;
+  const count = 32;
+  let frame = 0;
+  const total = 16;
+  let timer = 0;
+  const tick = () => {
+    let out = "";
+    for (let i = 0; i < count; i += 1) {
+      out += chars[(Math.random() * chars.length) | 0];
+      if ((i + 1) % cols === 0) out += "\n";
+    }
+    overlay.textContent = out;
+    frame += 1;
+    if (frame >= total) {
+      clearInterval(timer);
+      if (onDone) onDone();
+    }
+  };
+  tick();
+  timer = setInterval(tick, 40);
+}
+
+// A newly found block in the hero: the seal assembles once from the hex codes,
+// pulses with an orange glow, then returns to normal like the other blocks.
+function playChainEntropy(slot) {
+  if (!slot || !slot.querySelector("img.glyph")) return;
+  slot.classList.add("seal-forming");
+  const overlay = document.createElement("span");
+  overlay.className = "entropy";
+  overlay.setAttribute("aria-hidden", "true");
+  slot.appendChild(overlay);
+  entropyScramble(overlay, () => {
+    overlay.classList.add("done");
+    slot.classList.add("assembled");
+    setTimeout(() => overlay.remove(), 500);
+    setTimeout(() => slot.classList.add("wow"), 560);
+    setTimeout(() => slot.classList.remove("wow", "seal-forming", "assembled"), 560 + 2800);
+  });
+}
+
 function playSealEntropy(height) {
   height = Number(height);
   const card = yourWallet.querySelector(`.wallet-block[data-height="${height}"]`);
@@ -1544,29 +1587,11 @@ function playSealEntropy(height) {
   slot.classList.add("seal-forming");
   slot.innerHTML = `${glyphImage(block)}<span class="wb-label">${height}.seal</span><span class="entropy" aria-hidden="true"></span>`;
   const overlay = slot.querySelector(".entropy");
-  const chars = "0123456789abcdef";
-  const cols = 8;
-  const count = 32;
-  let frame = 0;
-  const total = 16;
-  let timer = 0;
-  const tick = () => {
-    let out = "";
-    for (let i = 0; i < count; i += 1) {
-      out += chars[(Math.random() * chars.length) | 0];
-      if ((i + 1) % cols === 0) out += "\n";
-    }
-    overlay.textContent = out;
-    frame += 1;
-    if (frame >= total) {
-      clearInterval(timer);
-      overlay.classList.add("done");
-      slot.classList.add("assembled");
-      setTimeout(() => overlay.remove(), 500);
-    }
-  };
-  tick();
-  timer = setInterval(tick, 40);
+  entropyScramble(overlay, () => {
+    overlay.classList.add("done");
+    slot.classList.add("assembled");
+    setTimeout(() => overlay.remove(), 500);
+  });
 }
 
 function showBlock(block) {
@@ -1821,14 +1846,20 @@ function paintChain(blocks, pending) {
   const arrived = seenTip !== 0 && tip > seenTip;
   if (tip) seenTip = tip;
   const waiting = waitingBlocks(pending);
-  const mined = blocks.slice(0, 6).map((block, index) => `
-    <article class="block${arrived && index === 0 ? " arriving" : ""}">
-      ${glyphImage(block)}
+  const mined = blocks.slice(0, 6).map((block, index) => {
+    const fresh = arrived && index === 0;
+    const picture = fresh
+      ? `<span class="chain-glyph" data-entropy-height="${block.height}">${glyphImage(block)}</span>`
+      : glyphImage(block);
+    return `
+    <article class="block${fresh ? " arriving" : ""}">
+      ${picture}
       <b>${Number(block.height).toLocaleString("en-US", { useGrouping: false })}</b>
       <small>${formatSats(block.extras?.totalFees)}</small>
       <small>${formatRate(block.extras?.medianFee)} sat/vB · ${ago(block.timestamp)}</small>
     </article>
-  `).join("");
+  `;
+  }).join("");
   chainEl.innerHTML = `
     <div class="lane waiting">${waiting}</div>
     <div class="gate" aria-hidden="true"></div>
@@ -1844,6 +1875,12 @@ function paintChain(blocks, pending) {
     if (img.complete) return;
     img.addEventListener("load", centerGate, { once: true });
   });
+  // A newly found block assembles once from the hex codes, pulses, then stays
+  // like the other blocks. Everyone sees it; no wallet needed.
+  if (arrived) {
+    const slot = chainEl.querySelector("[data-entropy-height]");
+    if (slot) playChainEntropy(slot);
+  }
 }
 
 function paintWaiting(pending) {

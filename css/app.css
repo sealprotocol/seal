@@ -451,16 +451,17 @@ button.chip.on {
   aspect-ratio: 1;
 }
 .wb-slot .bitmap-glyph svg { width: 100%; height: 100%; display: block; }
-/* Entropy entry: the seal glyph assembles from a grid of hex codes. */
-.wb-slot.seal-forming { position: relative; overflow: hidden; }
-.wb-slot.seal-forming .glyph {
+/* Entropy entry: the seal glyph assembles from a grid of hex codes. Shared by
+   the wallet cards and the hero's newly found block. */
+.seal-forming { position: relative; overflow: hidden; }
+.seal-forming .glyph {
   opacity: 0;
   transform: scale(0.86);
   filter: blur(3px);
   transition: opacity 0.5s ease, transform 0.5s ease, filter 0.5s ease;
 }
-.wb-slot.seal-forming.assembled .glyph { opacity: 1; transform: none; filter: none; }
-.wb-slot .entropy {
+.seal-forming.assembled .glyph { opacity: 1; transform: none; filter: none; }
+.entropy {
   position: absolute;
   inset: 0;
   display: flex;
@@ -479,7 +480,16 @@ button.chip.on {
   opacity: 0.9;
   transition: opacity 0.4s ease;
 }
-.wb-slot .entropy.done { opacity: 0; }
+.entropy.done { opacity: 0; }
+/* Hero: the just-found block, after assembling, pulses once or twice. */
+.chain-glyph { position: relative; display: block; }
+.chain-glyph.wow { animation: seal-wow 1.3s ease 2; }
+@keyframes seal-wow {
+  0% { transform: scale(1); filter: none; }
+  30% { transform: scale(1.06); filter: drop-shadow(0 0 6px var(--orange)); }
+  60% { transform: scale(0.99); filter: drop-shadow(0 0 14px var(--orange)); }
+  100% { transform: scale(1); filter: none; }
+}
 .wb-empty {
   display: flex;
   align-items: center;
