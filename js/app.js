@@ -1434,10 +1434,10 @@ freeInscribe?.addEventListener("click", (event) => {
   openInscribeDialog();
 });
 
-// The count next to "Your wallet" jumps to the Inscribe section, so the user
-// sees where the selected heights go.
+// The button next to "Your wallet" opens the same inscribe modal as the
+// cards, so the selected heights are reviewed and inscribed in one place.
 yourInscribe?.addEventListener("click", () => {
-  document.querySelector("#inscribe-title")?.scrollIntoView({ behavior: "smooth", block: "start" });
+  if (freeSelected.size) openInscribeDialog();
 });
 
 function showBlock(block) {
