@@ -985,7 +985,7 @@ function inscribeHref(height) {
   return `https://unisat.io/inscribe?tab=text&content=${encodeURIComponent(text)}`;
 }
 
-const FREE_CAP = 10;
+const FREE_CAP = 25;
 const freeFrom = document.querySelector("#free-from");
 const freeCircles = document.querySelector("#free-circles");
 const freeNote = document.querySelector("#free-note");
