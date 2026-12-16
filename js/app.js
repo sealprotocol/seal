@@ -2273,8 +2273,10 @@ function paintWallet(scroll = true) {
   walletAddress.hidden = false;
   walletDisconnect.hidden = false;
   yourSection.hidden = false;
+  try { localStorage.setItem("seal.inscribe.wallet", connected.id); } catch {}
   renderYourWallet();
   renderSealMap();
+  renderHistory();
   loadYourBitmaps();
   if (shownBlock) showBlock(shownBlock);
   if (scroll) yourSection.scrollIntoView({ behavior: "smooth", block: "start" });
@@ -3292,9 +3294,17 @@ inscribeDialogBody.addEventListener("click", async (event) => {
       : `<span>Done: ${total} seals in one transaction.</span><span class="inscribe-progress-track"><span class="inscribe-progress-fill" style="width:100%"></span></span>`;
   }
   walletButton.disabled = false;
-  // On success the heights are no longer free and the history keeps the
-  // details, so close the dialog instead of leaving a stale "Inscribe" button.
-  if (!failed) inscribeDialog.close();
+  if (!failed) {
+    // Keep the modal open: show the outcome and the fresh history instead of
+    // just closing everything under the user.
+    const summary = status ? status.innerHTML : "";
+    refreshInscribeDialog();
+    const after = document.querySelector("#inscribe-dialog-status");
+    if (after && summary) {
+      after.className = "result";
+      after.innerHTML = summary;
+    }
+  }
 });
 
 // --- Unfinished inscriptions: rebroadcast saved raw transactions ---
@@ -3354,8 +3364,15 @@ function historyTime(at) {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
-function historyMiniHtml(list, limit = 6) {
+function historyWalletLabel(id) {
+  const provider = allWallets().find((w) => w.id === id);
+  return provider ? provider.name : "";
+}
+
+function historyMiniHtml(list, limit = 6, walletId = "") {
   const items = list.slice(-limit).reverse();
+  const label = historyWalletLabel(walletId);
+  const title = label ? `Recent inscriptions · ${escapeText(label)}` : "Recent inscriptions";
   const body = items.length
     ? `<ul class="inscribe-history-list">
       ${items.map((item) => {
@@ -3366,16 +3383,24 @@ function historyMiniHtml(list, limit = 6) {
         return `<li><span class="mono">${escapeText(item.text || `${item.height}.seal`)}</span> ${link} <small>${escapeText(historyTime(item.at))}</small></li>`;
       }).join("")}
     </ul>`
-    : `<p class="facts">No inscriptions yet on this device.</p>`;
-  return `<h4 class="inscribe-mini-title">Recent inscriptions</h4>${body}`;
+    : `<p class="facts">No inscriptions yet for this wallet on this device.</p>`;
+  return `<h4 class="inscribe-mini-title">${title}</h4>${body}`;
 }
 
 async function renderHistory() {
   const mod = await import("./inscribe.js?v=9");
-  const list = mod.loadHistory();
+  const all = mod.loadHistory();
+  let walletId = connected?.id || "";
+  try {
+    if (!walletId) walletId = localStorage.getItem("seal.inscribe.wallet") || "";
+  } catch {
+    // localStorage is optional here.
+  }
+  // A history is per wallet: switching wallet must not mix the two logs.
+  const list = walletId ? all.filter((item) => item.wallet === walletId) : all;
   if (freeHistory) freeHistory.hidden = !list.length;
   const box = document.querySelector("#inscribe-dialog-history");
-  if (box) box.innerHTML = historyMiniHtml(list);
+  if (box) box.innerHTML = historyMiniHtml(list, 6, walletId);
 }
 
 renderHistory();
