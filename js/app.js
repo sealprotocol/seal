@@ -1871,8 +1871,11 @@ function waitingBlocks(pending) {
 
 function paintChain(blocks, pending) {
   const tip = Number(blocks[0]?.height) || 0;
-  const arrived = seenTip !== 0 && tip > seenTip;
+  const firstPaint = seenTip === 0;
+  const arrived = !firstPaint && tip > seenTip;
   if (tip) seenTip = tip;
+  // The newest block pulses continuously, including on a fresh page load.
+  if (tip && (firstPaint || arrived)) pulsingHeight = tip;
   const waiting = waitingBlocks(pending);
   const mined = blocks.slice(0, 6).map((block, index) => {
     const fresh = arrived && index === 0;
@@ -1906,10 +1909,9 @@ function paintChain(blocks, pending) {
     if (img.complete) return;
     img.addEventListener("load", centerGate, { once: true });
   });
-  // A newly found block assembles once from the hex codes, then keeps a slow
-  // pulse until the next block arrives. Everyone sees it; no wallet needed.
+  // A newly found block assembles once from the hex codes; the newest block
+  // keeps a slow pulse (set above). Everyone sees it; no wallet needed.
   if (arrived) {
-    pulsingHeight = Number(blocks[0]?.height) || 0;
     const slot = chainEl.querySelector("[data-entropy-height]");
     if (slot) playChainEntropy(slot);
   }
@@ -3065,11 +3067,16 @@ function inscribeDialogHtml(heights) {
     if (!provider) return "";
     return `<span class="wallet-logo" style="background:${provider.color}"><img src="${provider.logo}" alt="" loading="lazy" onerror="this.remove()"></span>`;
   })();
+  const walletName = (() => {
+    const name = String(connected?.name || "wallet");
+    return /wallet\s*$/i.test(name) ? name : `${name} Wallet`;
+  })();
+  const walletAddress = shortAddress(connected?.accounts?.[0] || "");
   const action = connected
-    ? `<button type="button" class="inscribe inscribe-with" id="inscribe-dialog-wallet" data-heights="${ordered.join(",")}">${walletLogo}Inscribe with ${escapeText(connected.name || "wallet")}</button>`
+    ? `<button type="button" class="inscribe inscribe-with" id="inscribe-dialog-wallet" data-heights="${ordered.join(",")}" title="Inscribe with the connected wallet">${walletLogo}<span class="inscribe-wallet-name">${escapeText(walletName)}</span><span class="inscribe-wallet-addr">${escapeText(walletAddress)}</span></button>`
     : PUBLIC_SITE
       ? `<div class="inscribe-market">
-          <button type="button" class="inscribe" id="inscribe-dialog-markets" aria-haspopup="true" aria-expanded="false">Inscribe <span class="caret" aria-hidden="true">▾</span></button>
+          <button type="button" class="inscribe" id="inscribe-dialog-markets" aria-haspopup="true" aria-expanded="false">Link Web <span class="caret" aria-hidden="true">▾</span></button>
           <div class="market-menu" id="inscribe-market-menu" role="menu" hidden>${marketOptions}</div>
         </div>`
       : `<button type="button" class="inscribe" id="inscribe-dialog-connect">Connect wallet</button>`;
@@ -3086,7 +3093,7 @@ function inscribeDialogHtml(heights) {
       ${action}
       <button type="button" class="chip" id="inscribe-dialog-cancel">Cancel</button>
     </div>
-    ${!connected && PUBLIC_SITE ? `<p class="facts">Each market option is a <strong>deep link</strong>: it opens that market's inscribe page with the text ready (or to paste).</p>` : ""}
+    ${!connected && PUBLIC_SITE ? `<p class="facts">Each option is a <strong>web link</strong>: it opens that market's inscribe page with the text ready (or to paste).</p>` : ""}
   `;
 }
 

@@ -948,6 +948,8 @@ button.inscribe:disabled { opacity: 0.4; cursor: default; }
 button.inscribe:disabled:hover { filter: none; }
 button.inscribe.inscribe-with { display: inline-flex; align-items: center; gap: 8px; }
 button.inscribe.inscribe-with .wallet-logo { width: 18px; height: 18px; margin-right: 0; background: #fff; }
+button.inscribe .inscribe-wallet-name { font-weight: 650; }
+button.inscribe .inscribe-wallet-addr { font-family: var(--mono); font-weight: 400; opacity: 0.7; }
 
 .free-tools {
   display: flex;
