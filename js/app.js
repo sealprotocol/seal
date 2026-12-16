@@ -991,6 +991,7 @@ const freeCircles = document.querySelector("#free-circles");
 const freeNote = document.querySelector("#free-note");
 const freeSummary = document.querySelector("#free-summary");
 const freeClear = document.querySelector("#free-clear");
+const freeHistory = document.querySelector("#free-history");
 const yourInscribe = document.querySelector("#your-inscribe");
 const freeList = document.querySelector("#free-list");
 const freePrev = document.querySelector("#free-prev");
@@ -1424,6 +1425,8 @@ freeClear?.addEventListener("click", () => {
   renderFree();
   renderYourWallet();
 });
+
+freeHistory?.addEventListener("click", () => openInscribeDialog(true));
 
 freeSummary?.addEventListener("click", (event) => {
   const chip = event.target.closest("[data-free-remove]");
@@ -3084,18 +3087,25 @@ function inscribeDialogHtml(heights) {
   const leatherNote = connected?.id === "leather"
     ? `<p class="facts on">Leather ended Ordinals support on May 18, 2026: it treats every coin as plain bitcoin and won't protect inscribed coins. Our server-side check (UniSat + blockspace.to) still filters them before building the transaction.</p>`
     : "";
+  const heading = ordered.length
+    ? `Inscribe ${ordered.length} ${ordered.length === 1 ? "seal" : "seals"}`
+    : "Recent inscriptions";
+  const intro = ordered.length
+    ? "These texts will be inscribed exactly as shown. Only the first inscription of each text is a seal. Remove any you don't want, then inscribe."
+    : "Your recent inscriptions are kept here, on this device.";
   return `
-    <h3 id="inscribe-dialog-title">Inscribe ${ordered.length} ${ordered.length === 1 ? "seal" : "seals"}</h3>
-    <p class="facts">These texts will be inscribed exactly as shown. Only the first inscription of each text is a seal. Remove any you don't want, then inscribe.</p>
+    <h3 id="inscribe-dialog-title">${heading}</h3>
+    <p class="facts">${intro}</p>
     ${leatherNote}
-    <ul class="inscribe-list">${list}</ul>
+    ${ordered.length ? `<ul class="inscribe-list">${list}</ul>` : ""}
     <p class="inscribe-progress" id="inscribe-dialog-progress" hidden></p>
     <p class="result" id="inscribe-dialog-status" role="status"></p>
-    <div class="inscribe-actions">
+    ${ordered.length ? `<div class="inscribe-actions">
       ${action}
       <button type="button" class="chip" id="inscribe-dialog-cancel">Cancel</button>
-    </div>
-    ${!connected && PUBLIC_SITE ? `<p class="facts">Each option is a <strong>web link</strong>: it opens that market's inscribe page with the text ready (or to paste).</p>` : ""}
+    </div>` : `<div class="inscribe-actions"><button type="button" class="chip" id="inscribe-dialog-cancel">Close</button></div>`}
+    ${!connected && PUBLIC_SITE && ordered.length ? `<p class="facts">Each option is a <strong>web link</strong>: it opens that market's inscribe page with the text ready (or to paste).</p>` : ""}
+    <div id="inscribe-dialog-history"></div>
   `;
 }
 
@@ -3117,25 +3127,23 @@ function inscribeWalletPickerHtml(heights, note = "") {
   `;
 }
 
-function openInscribeDialog() {
+function openInscribeDialog(allowEmpty = false) {
   const ordered = [...freeSelected].sort((a, b) => a - b);
-  if (!ordered.length) return;
+  if (!ordered.length && !allowEmpty) return;
   inscribeDialogHeights = ordered;
   inscribeDialogBody.innerHTML = inscribeDialogHtml(ordered);
   if (!inscribeDialog.open) inscribeDialog.showModal();
+  renderHistory();
   document.querySelector("#inscribe-dialog-close").focus();
 }
 
 // Rebuild the modal from the current selection, so removing a height updates
-// the list, the count and the Inscribe button live. With nothing left, close.
+// the list and the button live. With nothing left it shows the history view.
 function refreshInscribeDialog() {
   const ordered = [...freeSelected].sort((a, b) => a - b);
-  if (!ordered.length) {
-    inscribeDialog.close();
-    return;
-  }
   inscribeDialogHeights = ordered;
   inscribeDialogBody.innerHTML = inscribeDialogHtml(ordered);
+  renderHistory();
 }
 
 // The market dropdown in the inscribe dialog: a fixed menu placed next to the
@@ -3329,9 +3337,9 @@ async function renderPending() {
 
 renderPending();
 
-// --- Recent inscriptions: a local log so the details survive the dialog ---
+// --- Recent inscriptions: a local log shown inside the Inscribe modal ---
 
-const inscribeHistory = document.querySelector("#inscribe-history");
+
 
 function historyTime(at) {
   const d = new Date(Number(at) || 0);
@@ -3340,28 +3348,28 @@ function historyTime(at) {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
-async function renderHistory() {
-  if (!inscribeHistory) return;
-  const mod = await import("./inscribe.js?v=8");
-  const list = mod.loadHistory();
-  if (!list.length) {
-    inscribeHistory.hidden = true;
-    inscribeHistory.innerHTML = "";
-    return;
-  }
-  inscribeHistory.hidden = false;
-  inscribeHistory.innerHTML = `
-    <h3>Recent inscriptions</h3>
-    <ul class="inscribe-history-list">
-      ${list.map((item) => {
+function historyMiniHtml(list, limit = 6) {
+  const items = list.slice(-limit).reverse();
+  const body = items.length
+    ? `<ul class="inscribe-history-list">
+      ${items.map((item) => {
         const id = item.revealTxid ? `${item.revealTxid}i0` : "";
         const link = id
           ? `<a class="seal-id" href="https://ordinals.com/inscription/${encodeURIComponent(id)}" target="_blank" rel="noopener noreferrer">${escapeText(shortId(id))}</a>`
           : "";
         return `<li><span class="mono">${escapeText(item.text || `${item.height}.seal`)}</span> ${link} <small>${escapeText(historyTime(item.at))}</small></li>`;
       }).join("")}
-    </ul>
-  `;
+    </ul>`
+    : `<p class="facts">No inscriptions yet on this device.</p>`;
+  return `<h4 class="inscribe-mini-title">Recent inscriptions</h4>${body}`;
+}
+
+async function renderHistory() {
+  const mod = await import("./inscribe.js?v=8");
+  const list = mod.loadHistory();
+  if (freeHistory) freeHistory.hidden = !list.length;
+  const box = document.querySelector("#inscribe-dialog-history");
+  if (box) box.innerHTML = historyMiniHtml(list);
 }
 
 renderHistory();

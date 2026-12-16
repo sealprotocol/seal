@@ -1028,6 +1028,15 @@ button.inscribe .inscribe-wallet-addr { font-family: var(--mono); font-weight: 4
 }
 .free-chip:hover { filter: brightness(1.08); }
 
+/* Inscribe dialog: mini recent inscriptions. */
+#inscribe-dialog-history { margin-top: 16px; }
+.inscribe-mini-title {
+  margin: 0 0 8px;
+  font-family: var(--mono);
+  font-size: 13px;
+  color: var(--muted);
+}
+
 /* Recent inscriptions: a local log under the Inscribe section. */
 .inscribe-history {
   margin-top: 18px;
