@@ -405,6 +405,7 @@ button.chip.on {
   padding: 10px 10px 12px;
 }
 .wallet-block.pair { border-color: var(--orange); }
+.wallet-block.selected { border-color: var(--orange); box-shadow: inset 0 0 0 1px var(--orange); }
 .wb-head {
   display: flex;
   align-items: center;
@@ -1009,12 +1010,31 @@ button.inscribe:disabled:hover { filter: none; }
 /* Inscribe dialog: the final summary before inscribing. */
 .inscribe-list {
   margin: 10px 0 0;
-  padding-left: 20px;
+  padding: 0;
+  list-style: none;
   font-family: var(--mono);
   font-size: 14px;
   max-height: 240px;
   overflow: auto;
 }
+.inscribe-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 3px 0;
+}
+.inscribe-item + .inscribe-item { border-top: 1px solid var(--line); }
+.inscribe-remove {
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  line-height: 1;
+  padding: 2px 6px;
+  cursor: pointer;
+}
+.inscribe-remove:hover { color: var(--orange); }
 .inscribe-actions {
   display: flex;
   flex-wrap: wrap;

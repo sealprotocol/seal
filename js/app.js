@@ -2258,6 +2258,7 @@ function walletEntry(height, addresses) {
   const sealItem = made.find((item) => item.height === height);
   const holdsSeal = Boolean(sealItem && addresses.has(sealItem.seal?.address));
   const holdsBitmap = yourBitmaps.has(height);
+  const selectedForInscribe = freeSelected.has(height);
   const bitmapAddress = yourBitmaps.get(height)?.address || "";
   // A pair is complete only when one address holds both firsts, not merely
   // when the wallet holds each of them on different addresses.
@@ -2311,14 +2312,15 @@ function walletEntry(height, addresses) {
     const label = sealListing ? btcLabel(sealListing.price) : "List";
     sealAction = `<button type="button" class="${cls}" data-list="${height}">${label}</button>`;
   } else if (!sealItem) {
-    sealAction = `<button type="button" class="list-link" data-free-add="${height}">Inscribe</button>`;
+    const label = selectedForInscribe ? "✓ Selected" : "Inscribe";
+    sealAction = `<button type="button" class="list-link${selectedForInscribe ? " selected" : ""}" data-free-add="${height}">${label}</button>`;
   } else if (sealListing && !sealSellerIsMe) {
     sealAction = `<a class="list-link listed" href="/market.html">Buy</a>`;
   }
 
   let bitmapAction = bitmapActionHtml(height, addresses);
 
-  return `<article class="wallet-block${sameOwner ? " pair" : ""}" data-height="${height}">
+  return `<article class="wallet-block${sameOwner ? " pair" : ""}${selectedForInscribe ? " selected" : ""}" data-height="${height}">
     <div class="wb-head"><span class="wb-height">Block ${Number(height).toLocaleString("en-US", { useGrouping: false })}</span>${pair}</div>
     <div class="wb-pair">
       <div class="wb-col">${sealSlot}${sealAction ? `<div class="wb-actions">${sealAction}</div>` : ""}</div>
@@ -2837,7 +2839,10 @@ let inscribeDialogHeights = [];
 
 function inscribeDialogHtml(heights) {
   const ordered = [...heights].sort((a, b) => a - b);
-  const list = ordered.map((h) => `<li>${Number(h).toLocaleString("en-US", { useGrouping: false })}.seal</li>`).join("");
+  const list = ordered.map((h) => {
+    const name = Number(h).toLocaleString("en-US", { useGrouping: false });
+    return `<li class="inscribe-item"><span>${name}.seal</span><button type="button" class="inscribe-remove" data-inscribe-remove="${h}" title="Remove ${name}.seal" aria-label="Remove ${name}.seal">✕</button></li>`;
+  }).join("");
   const marketOptions = INSCRIBE_MARKETS.map(
     (market) =>
       `<a class="market-option" role="menuitem" href="${inscribeMarketHref(market.id, ordered)}" target="_blank" rel="noopener noreferrer"><span class="market-logo"><img src="${market.logo}" alt="" loading="lazy" onerror="this.remove()"></span>${market.name}</a>`
@@ -2855,7 +2860,7 @@ function inscribeDialogHtml(heights) {
     : "";
   return `
     <h3 id="inscribe-dialog-title">Inscribe ${ordered.length} ${ordered.length === 1 ? "seal" : "seals"}</h3>
-    <p class="facts">These heights will be inscribed as text. Only the first inscription of each text is a seal.</p>
+    <p class="facts">These texts will be inscribed exactly as shown. Only the first inscription of each text is a seal. Remove any you don't want, then inscribe.</p>
     ${leatherNote}
     <ul class="inscribe-list">${list}</ul>
     <p class="result" id="inscribe-dialog-status" role="status"></p>
@@ -2891,6 +2896,18 @@ function openInscribeDialog() {
   inscribeDialogBody.innerHTML = inscribeDialogHtml(ordered);
   if (!inscribeDialog.open) inscribeDialog.showModal();
   document.querySelector("#inscribe-dialog-close").focus();
+}
+
+// Rebuild the modal from the current selection, so removing a height updates
+// the list, the count and the Inscribe button live. With nothing left, close.
+function refreshInscribeDialog() {
+  const ordered = [...freeSelected].sort((a, b) => a - b);
+  if (!ordered.length) {
+    inscribeDialog.close();
+    return;
+  }
+  inscribeDialogHeights = ordered;
+  inscribeDialogBody.innerHTML = inscribeDialogHtml(ordered);
 }
 
 // The market dropdown in the inscribe dialog: a fixed menu placed next to the
@@ -2956,6 +2973,15 @@ inscribeDialog.addEventListener("close", () => setInscribeMarketMenu(false));
 inscribeDialogBody.addEventListener("click", async (event) => {
   if (event.target.closest("#inscribe-dialog-cancel")) {
     inscribeDialog.close();
+    return;
+  }
+  const removeButton = event.target.closest("[data-inscribe-remove]");
+  if (removeButton) {
+    freeSelected.delete(Number(removeButton.dataset.inscribeRemove));
+    saveFreeSelection();
+    renderFree();
+    renderYourWallet();
+    refreshInscribeDialog();
     return;
   }
   if (event.target.closest("#inscribe-dialog-markets")) {
@@ -3497,7 +3523,10 @@ yourWallet.addEventListener("click", (event) => {
   }
   const freeButton = event.target.closest("[data-free-add]");
   if (freeButton) {
-    toggleFreeHeight(Number(freeButton.dataset.freeAdd));
+    // Add the height to the Inscribe selection (if needed) and open the modal,
+    // so the click has a visible effect instead of only updating the section
+    // further down the page.
+    sealBitmap(Number(freeButton.dataset.freeAdd));
     return;
   }
   if (event.target.closest("a")) return;
