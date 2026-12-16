@@ -992,6 +992,9 @@ const freeNote = document.querySelector("#free-note");
 const freeSummary = document.querySelector("#free-summary");
 const freeClear = document.querySelector("#free-clear");
 const freeHistory = document.querySelector("#free-history");
+let historyScope = (() => {
+  try { return localStorage.getItem("seal.inscribe.address") || ""; } catch { return ""; }
+})();
 const yourInscribe = document.querySelector("#your-inscribe");
 const freeList = document.querySelector("#free-list");
 const freePrev = document.querySelector("#free-prev");
@@ -1700,8 +1703,10 @@ async function inscribeWithWallet(heights, target) {
   const rate = Math.max(1, Math.round(Number(nextFeeRate) || 1));
   show("result", batch ? `Preparing ${unique.length} inscriptions…` : "Preparing the inscription…");
   try {
-    const mod = await import("./inscribe.js?v=9");
+    const mod = await import("./inscribe.js?v=10");
     const addrs = await getAddresses(connected.id);
+    historyScope = addrs.ordinals.address || historyScope;
+    try { localStorage.setItem("seal.inscribe.address", historyScope); } catch {}
     if (!/^(bc|tb)1p/i.test(addrs.ordinals.address)) {
       throw new Error("Your wallet has no Taproot (bc1p) address. Switch the address type to Taproot and reconnect.");
     }
@@ -1781,6 +1786,7 @@ async function inscribeWithWallet(heights, target) {
         commitTxid: commit.txid,
         revealTxid: reveal.txid,
         inscriptionIndex: index,
+        address: addrs.ordinals.address,
         network: INSCRIBE_NET,
         wallet: connected.id,
         at: now,
@@ -2274,6 +2280,11 @@ function paintWallet(scroll = true) {
   walletDisconnect.hidden = false;
   yourSection.hidden = false;
   try { localStorage.setItem("seal.inscribe.wallet", connected.id); } catch {}
+  getAddresses(connected.id).then((addrs) => {
+    historyScope = addrs?.ordinals?.address || historyScope;
+    try { localStorage.setItem("seal.inscribe.address", historyScope); } catch {}
+    renderHistory();
+  }).catch(() => {});
   renderYourWallet();
   renderSealMap();
   renderHistory();
@@ -3324,7 +3335,7 @@ async function renderPending() {
     inscribePending.innerHTML = "";
     return;
   }
-  const mod = await import("./inscribe.js?v=9");
+  const mod = await import("./inscribe.js?v=10");
   const records = Object.values(mod.loadPending());
   if (!records.length) {
     inscribePending.hidden = true;
@@ -3369,10 +3380,11 @@ function historyWalletLabel(id) {
   return provider ? provider.name : "";
 }
 
-function historyMiniHtml(list, limit = 6, walletId = "") {
+function historyMiniHtml(list, limit = 6, walletId = "", address = "") {
   const items = list.slice(-limit).reverse();
   const label = historyWalletLabel(walletId);
-  const title = label ? `Recent inscriptions · ${escapeText(label)}` : "Recent inscriptions";
+  const who = [label, address ? shortAddress(address) : ""].filter(Boolean).join(" · ");
+  const title = who ? `Recent inscriptions · ${escapeText(who)}` : "Recent inscriptions";
   const body = items.length
     ? `<ul class="inscribe-history-list">
       ${items.map((item) => {
@@ -3388,19 +3400,35 @@ function historyMiniHtml(list, limit = 6, walletId = "") {
 }
 
 async function renderHistory() {
-  const mod = await import("./inscribe.js?v=9");
-  const all = mod.loadHistory();
+  const mod = await import("./inscribe.js?v=10");
+  let all = mod.loadHistory();
   let walletId = connected?.id || "";
+  let address = connected ? historyScope : "";
   try {
     if (!walletId) walletId = localStorage.getItem("seal.inscribe.wallet") || "";
+    if (!address) address = localStorage.getItem("seal.inscribe.address") || "";
   } catch {
     // localStorage is optional here.
   }
-  // A history is per wallet: switching wallet must not mix the two logs.
-  const list = walletId ? all.filter((item) => item.wallet === walletId) : all;
+  // A history is per account (address), so two accounts of the same seed stay
+  // separate. Legacy entries without an address are attached to this account.
+  if (address) {
+    let changed = false;
+    all = all.map((item) => {
+      if (!item.address && item.wallet === walletId) {
+        changed = true;
+        return { ...item, address };
+      }
+      return item;
+    });
+    if (changed) mod.saveHistory(all);
+  }
+  const list = address
+    ? all.filter((item) => item.address === address)
+    : walletId ? all.filter((item) => item.wallet === walletId) : all;
   if (freeHistory) freeHistory.hidden = !list.length;
   const box = document.querySelector("#inscribe-dialog-history");
-  if (box) box.innerHTML = historyMiniHtml(list, 6, walletId);
+  if (box) box.innerHTML = historyMiniHtml(list, 6, walletId, address);
 }
 
 renderHistory();

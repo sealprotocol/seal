@@ -587,6 +587,14 @@ export function addHistory(record) {
   }
 }
 
+export function saveHistory(list) {
+  try {
+    localStorage.setItem(HISTORY_KEY, JSON.stringify((Array.isArray(list) ? list : []).slice(0, 50)));
+  } catch {
+    // Storage may be unavailable; nothing to save.
+  }
+}
+
 export function clearHistory() {
   try {
     localStorage.removeItem(HISTORY_KEY);
