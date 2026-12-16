@@ -3060,8 +3060,13 @@ function inscribeDialogHtml(heights) {
     (market) =>
       `<a class="market-option" role="menuitem" href="${inscribeMarketHref(market.id, ordered)}" target="_blank" rel="noopener noreferrer"><span class="market-logo"><img src="${market.logo}" alt="" loading="lazy" onerror="this.remove()"></span>${market.name}</a>`
   ).join("");
+  const walletLogo = (() => {
+    const provider = allWallets().find((w) => w.id === connected?.id);
+    if (!provider) return "";
+    return `<span class="wallet-logo" style="background:${provider.color}"><img src="${provider.logo}" alt="" loading="lazy" onerror="this.remove()"></span>`;
+  })();
   const action = connected
-    ? `<button type="button" class="inscribe" id="inscribe-dialog-wallet" data-heights="${ordered.join(",")}">Inscribe with ${escapeText(connected.name || "wallet")}</button>`
+    ? `<button type="button" class="inscribe inscribe-with" id="inscribe-dialog-wallet" data-heights="${ordered.join(",")}">${walletLogo}Inscribe with ${escapeText(connected.name || "wallet")}</button>`
     : PUBLIC_SITE
       ? `<div class="inscribe-market">
           <button type="button" class="inscribe" id="inscribe-dialog-markets" aria-haspopup="true" aria-expanded="false">Inscribe <span class="caret" aria-hidden="true">▾</span></button>
@@ -3081,6 +3086,7 @@ function inscribeDialogHtml(heights) {
       ${action}
       <button type="button" class="chip" id="inscribe-dialog-cancel">Cancel</button>
     </div>
+    ${!connected && PUBLIC_SITE ? `<p class="facts">Each market option is a <strong>deep link</strong>: it opens that market's inscribe page with the text ready (or to paste).</p>` : ""}
   `;
 }
 

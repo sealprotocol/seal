@@ -946,6 +946,8 @@ button.inscribe {
 button.inscribe:hover { filter: brightness(1.05); }
 button.inscribe:disabled { opacity: 0.4; cursor: default; }
 button.inscribe:disabled:hover { filter: none; }
+button.inscribe.inscribe-with { display: inline-flex; align-items: center; gap: 8px; }
+button.inscribe.inscribe-with .wallet-logo { width: 18px; height: 18px; margin-right: 0; background: #fff; }
 
 .free-tools {
   display: flex;
