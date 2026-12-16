@@ -191,6 +191,42 @@ const PROVIDERS = [
       return await btc.signMessage(message, "bip322-simple");
     },
   },
+  {
+    id: "tap",
+    name: "TAP Wallet",
+    color: "#6c4cf1",
+    mark: "T",
+    logo: "https://raw.githubusercontent.com/Trac-Systems/tap-wallet-extension/main/public/images/logo.png",
+    // The official TAP Protocol extension injects window.tapprotocol, a
+    // UniSat-compatible provider (same method names and shapes).
+    detect: () => typeof window.tapprotocol !== "undefined",
+    accounts: async () => {
+      const t = window.tapprotocol;
+      if (typeof t.requestAccounts === "function") return await t.requestAccounts();
+      if (typeof t.getAccounts === "function") return await t.getAccounts();
+      throw new Error("TAP Wallet has no account method");
+    },
+    // TAP Wallet exposes a single active address. It must be Taproot to inscribe.
+    addresses: async () => {
+      const t = window.tapprotocol;
+      const accounts = typeof t.requestAccounts === "function" ? await t.requestAccounts() : await t.getAccounts();
+      const address = accounts?.[0];
+      if (!address) throw new Error("TAP Wallet returned no address");
+      const pubkey = typeof t.getPublicKey === "function" ? await t.getPublicKey() : "";
+      return singleTaproot(address, pubkey);
+    },
+    signPsbt: async (psbtBase64, { address, indices } = {}) => {
+      const t = window.tapprotocol;
+      if (typeof t.signPsbt !== "function") throw new Error("TAP Wallet cannot sign PSBTs");
+      const toSignInputs = (indices || []).map((index) => ({ index, address }));
+      return await t.signPsbt(base64ToHex(psbtBase64), { autoFinalized: false, toSignInputs });
+    },
+    signMessage: async (address, message) => {
+      const t = window.tapprotocol;
+      if (typeof t.signMessage !== "function") throw new Error("TAP Wallet cannot sign messages");
+      return await t.signMessage(message, "bip322-simple");
+    },
+  },
 ];
 
 // Wallets with a single active address can only inscribe if that address is
@@ -253,17 +289,17 @@ export async function getAddresses(id) {
 }
 
 // Outpoints that hold an inscription, so the inscribe flow can avoid spending
-// them. UniSat uses one Taproot address for everything, so its funding coins can
-// include inscriptions; it exposes them locally via getInscriptions. Other
-// wallets use a separate payment address, whose coins are clean.
+// them. UniSat and TAP Wallet use one Taproot address for everything, so their
+// funding coins can include inscriptions; they expose them locally via
+// getInscriptions. Other wallets use a separate payment address, whose coins
+// are clean.
 export async function getDirtyOutpoints(id) {
   const dirty = new Set();
-  if (id !== "unisat") return dirty;
-  const u = window.unisat;
-  if (!u || typeof u.getInscriptions !== "function") return dirty;
+  const provider = id === "unisat" ? window.unisat : id === "tap" ? window.tapprotocol : null;
+  if (!provider || typeof provider.getInscriptions !== "function") return dirty;
   let cursor = 0;
   for (let guard = 0; guard < 100; guard += 1) {
-    const page = await u.getInscriptions(cursor, 100);
+    const page = await provider.getInscriptions(cursor, 100);
     const list = Array.isArray(page?.list) ? page.list : [];
     for (const item of list) {
       const txid = item?.utxo?.txid;
