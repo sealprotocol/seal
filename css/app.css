@@ -688,21 +688,15 @@ button.chip.on {
   top: 4px;
   left: 4px;
   z-index: 3;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 18px;
-  height: 18px;
-  border-radius: 50%;
+  display: inline-block;
+  padding: 2px 5px;
+  border-radius: 4px;
   background: var(--orange);
   color: #1a1206;
-  font-size: 11px;
-  font-weight: 800;
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 1.1;
   animation: pair-pulse 1.6s ease-in-out infinite;
-}
-.seal.pair .pair-badge i {
-  font-style: normal;
-  line-height: 1;
 }
 @keyframes pair-aurora {
   0% { background-position: 0% 50%, 0% 50%; }

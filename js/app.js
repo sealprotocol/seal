@@ -153,7 +153,7 @@ function sealCard(seal, block, pair = false) {
   const inscription = `https://ordinals.com/inscription/${encodeURIComponent(seal.id)}`;
   // A complete pair gets the inline SVG (so its rings can animate) and a badge.
   const picture = pair ? glyphSvg(block) : glyphImage(block);
-  const badge = pair ? `<span class="pair-badge" title="Pair complete" aria-label="Pair complete"><i aria-hidden="true">i</i></span>` : "";
+  const badge = pair ? `<span class="pair-badge" title="Pair complete">Pair complete</span>` : "";
   return `
     <article class="seal${pair ? " pair" : ""}" data-height="${block.height}" tabindex="0">
       ${badge}
