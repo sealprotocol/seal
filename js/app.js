@@ -1067,6 +1067,31 @@ function inscribeManyHref(heights) {
   return web;
 }
 
+// Markets with a public web inscribe page. UniSat's prefill is verified; the
+// others use a `?text=` prefill that should be checked against each site.
+const INSCRIBE_MARKETS = [
+  { id: "unisat", name: "UniSat", logo: "https://next-cdn.unisat.space/_/web-v3688/img/favicon.ico" },
+  { id: "ordinalswallet", name: "Ordinals Wallet", logo: "https://ordinalswallet.com/icon-512x512.png" },
+  { id: "satflow", name: "Satflow", logo: "https://www.satflow.com/favicon.png" },
+  { id: "okx", name: "OKX", logo: "https://web3.okx.com/cdn/assets/imgs/441/655A924890DB43CDA7E79F6A9CA93434.png" },
+];
+
+function inscribeMarketHref(market, heights) {
+  const ordered = [...heights].sort((a, b) => a - b);
+  const text = ordered.map((height) => `${height}.seal`).join("\n");
+  switch (market) {
+    case "ordinalswallet":
+      return `https://ordinalswallet.com/inscribe?text=${encodeURIComponent(text)}`;
+    case "satflow":
+      return `https://www.satflow.com/inscribe?text=${encodeURIComponent(text)}`;
+    case "okx":
+      return `https://web3.okx.com/nft/inscription?text=${encodeURIComponent(text)}`;
+    case "unisat":
+    default:
+      return inscribeManyHref(ordered);
+  }
+}
+
 function takenHeights() {
   const taken = new Set();
   for (const item of made) taken.add(Number(item.height));
@@ -1287,7 +1312,7 @@ function renderFree() {
     freeInscribe.target = "_self";
     freeInscribe.removeAttribute("rel");
   }
-  freeInscribe.textContent = count === 1 ? "Inscribe all" : `Inscribe all (${count})`;
+  freeInscribe.textContent = count === 1 ? "Inscribe" : `Inscribe (${count})`;
 }
 
 window.matchMedia("(max-width: 700px)").addEventListener("change", () => {
@@ -1375,8 +1400,8 @@ freeSummary?.addEventListener("click", (event) => {
   renderYourWallet();
 });
 
-// "Inscribe all" opens the final summary first; the dialog's confirm link does
-// the actual inscribe.
+// "Inscribe" opens the final summary first; the dialog's Inscribe button then
+// opens the market dropdown that does the actual inscribe.
 freeInscribe?.addEventListener("click", (event) => {
   if (!freeSelected.size) return;
   event.preventDefault();
@@ -2787,10 +2812,17 @@ let inscribeDialogHeights = [];
 function inscribeDialogHtml(heights) {
   const ordered = [...heights].sort((a, b) => a - b);
   const list = ordered.map((h) => `<li>${Number(h).toLocaleString("en-US", { useGrouping: false })}.seal</li>`).join("");
+  const marketOptions = INSCRIBE_MARKETS.map(
+    (market) =>
+      `<a class="market-option" role="menuitem" href="${inscribeMarketHref(market.id, ordered)}" target="_blank" rel="noopener noreferrer"><span class="market-logo"><img src="${market.logo}" alt="" loading="lazy" onerror="this.remove()"></span>${market.name}</a>`
+  ).join("");
   const action = connected
     ? `<button type="button" class="inscribe" id="inscribe-dialog-wallet" data-heights="${ordered.join(",")}">Inscribe with ${escapeText(connected.name || "wallet")}</button>`
     : PUBLIC_SITE
-      ? `<a class="inscribe" href="${inscribeManyHref(ordered)}" target="_blank" rel="noopener noreferrer">Confirm &amp; inscribe</a>`
+      ? `<div class="inscribe-market">
+          <button type="button" class="inscribe" id="inscribe-dialog-markets" aria-haspopup="true" aria-expanded="false">Inscribe <span class="caret" aria-hidden="true">▾</span></button>
+          <div class="market-menu" id="inscribe-market-menu" role="menu" hidden>${marketOptions}</div>
+        </div>`
       : `<button type="button" class="inscribe" id="inscribe-dialog-connect">Connect wallet</button>`;
   const leatherNote = connected?.id === "leather"
     ? `<p class="facts on">Leather ended Ordinals support on May 18, 2026: it treats every coin as plain bitcoin and won't protect inscribed coins. Our server-side check (UniSat + blockspace.to) still filters them before building the transaction.</p>`
@@ -2835,6 +2867,38 @@ function openInscribeDialog() {
   document.querySelector("#inscribe-dialog-close").focus();
 }
 
+// The market dropdown in the inscribe dialog: a fixed menu placed next to the
+// button (the dialog scrolls, so an absolute menu would be clipped).
+function inscribeMarketMenuEl() {
+  return inscribeDialogBody.querySelector("#inscribe-market-menu");
+}
+
+function placeInscribeMarketMenu() {
+  const button = inscribeDialogBody.querySelector("#inscribe-dialog-markets");
+  const menu = inscribeMarketMenuEl();
+  if (!button || !menu || menu.hidden) return;
+  const rect = button.getBoundingClientRect();
+  const margin = 8;
+  const width = menu.offsetWidth;
+  const height = menu.offsetHeight;
+  const maxLeft = window.innerWidth - width - margin;
+  const left = Math.max(margin, Math.min(rect.left, maxLeft));
+  const below = rect.bottom + 6;
+  const above = rect.top - height - 6;
+  const top = below + height + margin > window.innerHeight && above >= margin ? above : below;
+  menu.style.left = `${left}px`;
+  menu.style.top = `${top}px`;
+}
+
+function setInscribeMarketMenu(open) {
+  const button = inscribeDialogBody.querySelector("#inscribe-dialog-markets");
+  const menu = inscribeMarketMenuEl();
+  if (!button || !menu) return;
+  menu.hidden = !open;
+  button.setAttribute("aria-expanded", open ? "true" : "false");
+  if (open) placeInscribeMarketMenu();
+}
+
 inscribeDialog.addEventListener("click", (event) => {
   if (event.target === inscribeDialog) inscribeDialog.close();
 });
@@ -2843,8 +2907,37 @@ document.querySelector("#inscribe-dialog-close").addEventListener("click", () =>
   inscribeDialog.close();
 });
 
+// Close the market menu on an outside click, keep it attached while the dialog
+// scrolls or the window resizes, and hide it when the dialog closes.
+document.addEventListener("click", (event) => {
+  const menu = inscribeMarketMenuEl();
+  if (!menu || menu.hidden) return;
+  if (!event.target.closest(".inscribe-market")) setInscribeMarketMenu(false);
+});
+
+inscribeDialog.addEventListener("scroll", () => {
+  const menu = inscribeMarketMenuEl();
+  if (menu && !menu.hidden) placeInscribeMarketMenu();
+}, true);
+
+window.addEventListener("resize", () => {
+  const menu = inscribeMarketMenuEl();
+  if (menu && !menu.hidden) placeInscribeMarketMenu();
+});
+
+inscribeDialog.addEventListener("close", () => setInscribeMarketMenu(false));
+
 inscribeDialogBody.addEventListener("click", async (event) => {
   if (event.target.closest("#inscribe-dialog-cancel")) {
+    inscribeDialog.close();
+    return;
+  }
+  if (event.target.closest("#inscribe-dialog-markets")) {
+    const menu = inscribeMarketMenuEl();
+    setInscribeMarketMenu(menu ? menu.hidden : false);
+    return;
+  }
+  if (event.target.closest("a.market-option")) {
     inscribeDialog.close();
     return;
   }
