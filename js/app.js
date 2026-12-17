@@ -444,6 +444,7 @@ function filtered(query) {
     if (query && String(item.height) === query) return true;
     if (filter === "pair" && !pairHeights.has(Number(item.height))) return false;
     if (filter.startsWith("era:") && String(rings(item.height)) !== filter.slice(4)) return false;
+    if (filter.startsWith("special:") && !specialTest(filter.slice(8), Number(item.height))) return false;
     if (query && !String(item.height).startsWith(query)) return false;
     return true;
   });
@@ -611,6 +612,83 @@ const recentEl = document.querySelector("#recent");
 const recentToggle = document.querySelector("#recent-toggle");
 const recentMenu = document.querySelector("#recent-menu");
 
+// Special filters: predicates on the block height (a seal's number). They work
+// for both the Inscribed list and the free heights, for any height.
+function isSquare(n) {
+  if (!Number.isInteger(n) || n < 0) return false;
+  const r = Math.round(Math.sqrt(n));
+  return r * r === n;
+}
+function isPowerOf(n, base) {
+  if (!Number.isInteger(n) || n < 1) return false;
+  while (n % base === 0) n /= base;
+  return n === 1;
+}
+function isFibonacci(n) {
+  if (!Number.isInteger(n) || n < 0) return false;
+  return isSquare(5 * n * n + 4) || isSquare(5 * n * n - 4);
+}
+function isPrime(n) {
+  if (!Number.isInteger(n) || n < 2) return false;
+  if (n % 2 === 0) return n === 2;
+  for (let i = 3; i * i <= n; i += 2) if (n % i === 0) return false;
+  return true;
+}
+function isSequence(n) {
+  const s = String(n);
+  if (s.length < 3) return false;
+  const d = s.split("").map(Number);
+  let up = true;
+  let down = true;
+  for (let i = 1; i < d.length; i++) {
+    if (d[i] !== (d[i - 1] + 1) % 10) up = false;
+    if (d[i] !== (d[i - 1] + 9) % 10) down = false;
+  }
+  return up || down;
+}
+function isPattern(n) {
+  const s = String(n);
+  if (s.length < 4) return false;
+  for (let k = 1; k <= s.length / 2; k++) {
+    if (s.length % k !== 0) continue;
+    if (s.slice(0, k).repeat(s.length / k) === s) return true;
+  }
+  return false;
+}
+const PERFECT_NUMBERS = new Set([6, 28, 496, 8128]);
+const CONSTANT_HEIGHTS = new Set([112358, 141421, 161803, 173205, 223606, 271828, 628318]);
+const CURIOSITY_HEIGHTS = new Set([42, 2020, 2024, 2048, 980465]);
+const SPECIAL_FILTERS = [
+  { key: "repdigit", label: "Repdigit", test: (n) => /^(\d)\1+$/.test(String(n)) },
+  { key: "palindrome", label: "Palindrome", test: (n) => { const s = String(n); return s.length > 1 && s === s.split("").reverse().join(""); } },
+  { key: "sequence", label: "Sequence", test: isSequence },
+  { key: "pattern", label: "Pattern", test: isPattern },
+  { key: "round", label: "Round", test: (n) => n > 0 && n % 10000 === 0 },
+  { key: "square", label: "Square", test: isSquare },
+  { key: "power2", label: "Power of 2", test: (n) => n > 1 && isPowerOf(n, 2) },
+  { key: "fibonacci", label: "Fibonacci", test: isFibonacci },
+  { key: "prime", label: "Prime", test: isPrime },
+  { key: "perfect", label: "Perfect number", test: (n) => PERFECT_NUMBERS.has(n) },
+  { key: "constant", label: "Constant", test: (n) => CONSTANT_HEIGHTS.has(n) },
+  { key: "curiosity", label: "Curiosity", test: (n) => CURIOSITY_HEIGHTS.has(n) },
+];
+const SPECIAL_BY_KEY = new Map(SPECIAL_FILTERS.map((f) => [f.key, f]));
+function specialTest(key, height) {
+  const def = SPECIAL_BY_KEY.get(key);
+  return def ? def.test(Number(height)) : true;
+}
+function specialLabel(key) {
+  const def = SPECIAL_BY_KEY.get(key);
+  return def ? def.label : "Special";
+}
+function specialMenuButtons(attr, prefix = "") {
+  return SPECIAL_FILTERS.map((f) => `<button type="button" class="chip" role="menuitemradio" ${attr}="${prefix}${f.key}" aria-checked="false">${f.label}</button>`).join("");
+}
+const recentSpecialBox = document.querySelector("#recent-special");
+if (recentSpecialBox) recentSpecialBox.innerHTML = specialMenuButtons("data-filter", "special:");
+const freeSpecialItemsBox = document.querySelector("#free-special-items");
+if (freeSpecialItemsBox) freeSpecialItemsBox.innerHTML = specialMenuButtons("data-free-special");
+
 const FILTER_LABELS = {
   all: "All",
   pair: "Pair complete",
@@ -622,6 +700,7 @@ const FILTER_LABELS = {
 function filterLabel(value) {
   if (value.startsWith("era:")) return `${value.slice(4)} circles`;
   if (value.startsWith("recent:")) return `Last ${value.slice(7)}`;
+  if (value.startsWith("special:")) return specialLabel(value.slice(8));
   return FILTER_LABELS[value] || "All";
 }
 
@@ -631,18 +710,22 @@ function setRecentMenu(open) {
   if (open) placeRecentMenu();
 }
 
-function placeRecentMenu() {
-  const rect = recentToggle.getBoundingClientRect();
+function placeMenu(toggle, menu) {
+  const rect = toggle.getBoundingClientRect();
   const margin = 8;
-  const width = recentMenu.offsetWidth;
-  const height = recentMenu.offsetHeight;
+  const width = menu.offsetWidth;
+  const height = menu.offsetHeight;
   const maxLeft = window.innerWidth - width - margin;
   const left = Math.max(margin, Math.min(rect.left, maxLeft));
   const below = rect.bottom + 6;
   const above = rect.top - height - 6;
   const top = below + height + margin > window.innerHeight && above >= margin ? above : below;
-  recentMenu.style.left = `${left}px`;
-  recentMenu.style.top = `${top}px`;
+  menu.style.left = `${left}px`;
+  menu.style.top = `${top}px`;
+}
+
+function placeRecentMenu() {
+  placeMenu(recentToggle, recentMenu);
 }
 
 function paintFilter() {
@@ -1024,6 +1107,7 @@ let sealsSeen = false;
 let pendingSeen = false;
 let freePage = 1;
 let freeEra = "all";
+let freeSpecial = "all";
 let freeStart = null;
 let freeRowsKey = "";
 let freeDraw = 0;
@@ -1181,6 +1265,7 @@ function freeSlice() {
   if (high < low) return { rows, more };
   for (let height = high; height >= low; height -= 1) {
     if (taken.has(height)) continue;
+    if (freeSpecial !== "all" && !specialTest(freeSpecial, height)) continue;
     if (passed < skip) {
       passed += 1;
       continue;
@@ -1399,6 +1484,41 @@ freeCircles?.addEventListener("click", (event) => {
     item.classList.toggle("on", on);
     item.setAttribute("aria-pressed", on ? "true" : "false");
   }
+  renderFree();
+});
+
+const freeSpecialToggle = document.querySelector("#free-special-toggle");
+const freeSpecialMenu = document.querySelector("#free-special-menu");
+
+function paintFreeSpecial() {
+  const on = freeSpecial !== "all";
+  if (freeSpecialToggle) {
+    freeSpecialToggle.classList.toggle("on", on);
+    freeSpecialToggle.setAttribute("aria-pressed", on ? "true" : "false");
+    freeSpecialToggle.innerHTML = `${on ? specialLabel(freeSpecial) : "Special"} <span class="caret" aria-hidden="true">▾</span>`;
+  }
+  for (const item of freeSpecialMenu?.querySelectorAll("[data-free-special]") || []) {
+    const checked = item.dataset.freeSpecial === freeSpecial;
+    item.classList.toggle("on", checked);
+    item.setAttribute("aria-checked", checked ? "true" : "false");
+  }
+}
+
+function setFreeSpecialMenu(open) {
+  if (!freeSpecialMenu) return;
+  freeSpecialMenu.hidden = !open;
+  freeSpecialToggle.setAttribute("aria-expanded", open ? "true" : "false");
+  if (open) placeMenu(freeSpecialToggle, freeSpecialMenu);
+}
+
+freeSpecialToggle?.addEventListener("click", () => setFreeSpecialMenu(freeSpecialMenu.hidden));
+freeSpecialMenu?.addEventListener("click", (event) => {
+  const button = event.target.closest("[data-free-special]");
+  if (!button) return;
+  freeSpecial = button.dataset.freeSpecial;
+  freePage = 1;
+  paintFreeSpecial();
+  setFreeSpecialMenu(false);
   renderFree();
 });
 

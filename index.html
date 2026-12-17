@@ -23,7 +23,7 @@
   <meta name="twitter:title" content=".seal">
   <meta name="twitter:description" content="Only the first inscription is the seal.">
   <meta name="twitter:image" content="https://sealprotocol.art/og.png">
-  <link rel="stylesheet" href="/css/app.css?v=127">
+  <link rel="stylesheet" href="/css/app.css?v=128">
 </head>
 <body>
   <header class="top">
@@ -148,6 +148,9 @@
                 <span class="menu-sep" role="separator"></span>
                 <button type="button" class="chip" role="menuitemradio" data-filter="oldest" aria-checked="false">Oldest first</button>
                 <button type="button" class="chip" role="menuitemradio" data-filter="height" aria-checked="false">By height</button>
+                <span class="menu-sep" role="separator"></span>
+                <span class="menu-head">Special</span>
+                <div id="recent-special"></div>
               </div>
             </div>
           </div>
@@ -181,6 +184,15 @@
           <button type="button" class="chip" data-free-era="3" aria-pressed="false">3 circles</button>
           <button type="button" class="chip" data-free-era="2" aria-pressed="false">2 circles</button>
           <button type="button" class="chip" data-free-era="1" aria-pressed="false">1 circle</button>
+        </div>
+        <div class="recent" id="free-special">
+          <button type="button" class="chip recent-toggle" id="free-special-toggle" aria-haspopup="true" aria-expanded="false" aria-pressed="false">Special <span class="caret" aria-hidden="true">▾</span></button>
+          <div class="recent-menu" id="free-special-menu" role="menu" hidden>
+            <button type="button" class="chip" role="menuitemradio" data-free-special="all" aria-checked="true">None</button>
+            <span class="menu-sep" role="separator"></span>
+            <span class="menu-head">Special</span>
+            <div id="free-special-items"></div>
+          </div>
         </div>
       </div>
       <p class="result" id="free-note" role="status"></p>
@@ -287,6 +299,6 @@
     <div id="support-dialog-body"></div>
   </dialog>
 
-  <script type="module" src="/js/app.js?v=259"></script>
+  <script type="module" src="/js/app.js?v=260"></script>
 </body>
 </html>
