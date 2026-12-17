@@ -3625,8 +3625,8 @@ async function bumpPendingAt(rate, button) {
         feeRate: rate,
         utxos: record.utxos,
         network: net,
-        feeSats: 0,
-        feeAddress: "",
+        feeSats: Number(record.feeSats) || 0,
+        feeAddress: record.feeAddress || "",
       });
       const signed = await signPsbt(connected.id, plan.commitPsbtBase64, {
         address: record.paymentAddress,
