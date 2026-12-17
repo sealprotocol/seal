@@ -2637,6 +2637,9 @@ const yourPages = document.querySelector("#your-pages");
 const yourCopy = document.querySelector("#your-copy");
 const yourFilters = document.querySelector("#your-filters");
 const yourSelectAll = document.querySelector("#your-select-all");
+const walletDialog = document.querySelector("#wallet-dialog");
+const walletDrawerClose = document.querySelector("#wallet-drawer-close");
+const walletDrawerCopy = document.querySelector("#wallet-drawer-copy");
 
 // This is the seal-only (prod) build: Market and the wallet are hidden as "soon".
 const PUBLIC_SITE = true;
@@ -2701,6 +2704,7 @@ function paintWallet(scroll = true) {
     walletAddress.textContent = "";
     walletDisconnect.hidden = true;
     yourSection.hidden = true;
+    if (walletDialog.open) walletDialog.close();
     yourBitmaps = new Map();
     yourBitmapsAddress = "";
     if (shownBlock) showBlock(shownBlock);
@@ -2722,7 +2726,12 @@ function paintWallet(scroll = true) {
   renderHistory();
   loadYourBitmaps();
   if (shownBlock) showBlock(shownBlock);
-  if (scroll) yourSection.scrollIntoView({ behavior: "smooth", block: "start" });
+  if (scroll) openWalletDrawer();
+}
+
+function openWalletDrawer() {
+  if (!connected) return;
+  if (!walletDialog.open) walletDialog.showModal();
 }
 
 function yourSeals() {
@@ -4672,13 +4681,22 @@ walletDisconnect.addEventListener("click", () => {
   connected = null;
   clearConnection();
   setWalletMenu(false);
+  if (walletDialog.open) walletDialog.close();
   paintWallet();
   renderTray();
 });
 
 let copyTimer = 0;
 
-walletAddress.addEventListener("click", async () => {
+walletAddress.addEventListener("click", () => {
+  openWalletDrawer();
+});
+
+walletDrawerClose?.addEventListener("click", () => walletDialog.close());
+walletDialog?.addEventListener("click", (event) => {
+  if (event.target === walletDialog) walletDialog.close();
+});
+walletDrawerCopy?.addEventListener("click", async () => {
   if (!connected) return;
   const full = connected.accounts[0] || "";
   if (!full) return;
@@ -4687,11 +4705,11 @@ walletAddress.addEventListener("click", async () => {
   } catch {
     return;
   }
-  const before = walletAddress.textContent;
-  walletAddress.textContent = "Copied ✓";
+  const before = walletDrawerCopy.textContent;
+  walletDrawerCopy.textContent = "Copied ✓";
   clearTimeout(copyTimer);
   copyTimer = setTimeout(() => {
-    walletAddress.textContent = before;
+    walletDrawerCopy.textContent = before;
   }, 1500);
 });
 

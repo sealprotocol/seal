@@ -23,7 +23,7 @@
   <meta name="twitter:title" content=".seal">
   <meta name="twitter:description" content="Only the first inscription is the seal.">
   <meta name="twitter:image" content="https://sealprotocol.art/og.png">
-  <link rel="stylesheet" href="/css/app.css?v=137">
+  <link rel="stylesheet" href="/css/app.css?v=138">
 </head>
 <body>
   <header class="top">
@@ -50,7 +50,7 @@
         <a class="chip market" href="/market.html">Market</a>
         <button type="button" class="chip" id="wallet-connect">Connect wallet</button>
         <div class="wallet-menu" id="wallet-menu" role="menu" hidden></div>
-        <button type="button" class="wallet-address" id="wallet-address" hidden title="Copy address"></button>
+        <button type="button" class="wallet-address" id="wallet-address" hidden title="Open your wallet"></button>
         <button type="button" class="chip" id="wallet-disconnect" hidden>Disconnect</button>
       </div>
       <p class="wallet-note" id="wallet-note" role="status" hidden></p>
@@ -93,27 +93,7 @@
       <p class="map-note" id="map-note" hidden></p>
     </section>
 
-    <section aria-labelledby="your-title" id="your-section" hidden>
-      <div class="section-head">
-        <div class="your-head">
-          <h2 id="your-title">Your wallet</h2>
-          <button type="button" id="your-inscribe" class="inscribe" hidden>Inscribe selected (0)</button>
-        </div>
-        <p id="your-copy"></p>
-      </div>
-      <div class="your-tools">
-        <div class="filters" id="your-filters" role="group" aria-label="Filter your wallet">
-          <button type="button" class="chip on" data-your-filter="all" aria-pressed="true">All</button>
-          <button type="button" class="chip" data-your-filter="pairs" aria-pressed="false">Pairs</button>
-          <button type="button" class="chip" data-your-filter="bitmaps" aria-pressed="false">Bitmap only</button>
-          <button type="button" class="chip" data-your-filter="seals" aria-pressed="false">Seal only</button>
-        </div>
-        <button type="button" id="your-select-all" class="chip" hidden>Select all</button>
-      </div>
-      <p class="result" id="your-status" role="status"></p>
-      <div class="gallery wallet-gallery" id="your-wallet"></div>
-      <nav class="pages" id="your-pages" aria-label="Your wallet pages" hidden></nav>
-    </section>
+    <!-- Your wallet lives in the #wallet-dialog drawer at the end of the body. -->
 
     <section aria-labelledby="made-title">
       <div class="section-head">
@@ -302,6 +282,36 @@
     <div id="special-dialog-body"></div>
   </dialog>
 
-  <script type="module" src="/js/app.js?v=272"></script>
+  <dialog id="wallet-dialog" class="wallet-drawer" aria-labelledby="your-title">
+    <div class="wallet-drawer-bar">
+      <button type="button" class="chip" id="wallet-drawer-copy">Copy address</button>
+      <button type="button" class="chip" id="wallet-drawer-close">Close</button>
+    </div>
+    <div class="wallet-drawer-body">
+      <section aria-labelledby="your-title" id="your-section" hidden>
+        <div class="section-head">
+          <div class="your-head">
+            <h2 id="your-title">Your wallet</h2>
+            <button type="button" id="your-inscribe" class="inscribe" hidden>Inscribe selected (0)</button>
+          </div>
+          <p id="your-copy"></p>
+        </div>
+        <div class="your-tools">
+          <div class="filters" id="your-filters" role="group" aria-label="Filter your wallet">
+            <button type="button" class="chip on" data-your-filter="all" aria-pressed="true">All</button>
+            <button type="button" class="chip" data-your-filter="pairs" aria-pressed="false">Pairs</button>
+            <button type="button" class="chip" data-your-filter="bitmaps" aria-pressed="false">Bitmap only</button>
+            <button type="button" class="chip" data-your-filter="seals" aria-pressed="false">Seal only</button>
+          </div>
+          <button type="button" id="your-select-all" class="chip" hidden>Select all</button>
+        </div>
+        <p class="result" id="your-status" role="status"></p>
+        <div class="gallery wallet-gallery" id="your-wallet"></div>
+        <nav class="pages" id="your-pages" aria-label="Your wallet pages" hidden></nav>
+      </section>
+    </div>
+  </dialog>
+
+  <script type="module" src="/js/app.js?v=273"></script>
 </body>
 </html>
