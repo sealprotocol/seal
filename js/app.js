@@ -3515,11 +3515,20 @@ let historyExpanded = false;
 
 async function renderHistory() {
   const mod = await import("./inscribe.js?v=12");
+  // The log is per wallet: show it only while a wallet is connected, and only
+  // for the current network, so testnet inscriptions never leak onto mainnet.
+  if (!connected) {
+    pendingRecord = null;
+    pendingCommitConfirmed = false;
+    if (freeHistory) freeHistory.hidden = true;
+    const box = document.querySelector("#inscribe-dialog-history");
+    if (box) box.innerHTML = "";
+    return;
+  }
   let all = mod.loadHistory();
-  let walletId = connected?.id || "";
-  let address = connected ? historyScope : "";
+  const walletId = connected.id;
+  let address = historyScope;
   try {
-    if (!walletId) walletId = localStorage.getItem("seal.inscribe.wallet") || "";
     if (!address) address = localStorage.getItem("seal.inscribe.address") || "";
   } catch {
     // localStorage is optional here.
@@ -3536,8 +3545,8 @@ async function renderHistory() {
     if (changed) mod.saveHistory(all);
   }
   const list = address
-    ? all.filter((item) => item.address === address)
-    : walletId ? all.filter((item) => item.wallet === walletId) : all;
+    ? all.filter((item) => item.address === address && (item.network || "mainnet") === INSCRIBE_NET)
+    : all.filter((item) => item.wallet === walletId && (item.network || "mainnet") === INSCRIBE_NET);
   let pending = null;
   let commitConfirmed = false;
   try {
@@ -3820,7 +3829,7 @@ supportDialogBody?.addEventListener("click", async (event) => {
   }
   if (event.target.closest("#support-connect")) {
     supportDialog.close();
-    document.querySelector("#wallet-connect")?.click();
+    startWalletConnect();
     return;
   }
   const pay = event.target.closest("#support-pay");
@@ -4152,7 +4161,7 @@ async function doConnect(id) {
   }
 }
 
-walletConnect.addEventListener("click", () => {
+function startWalletConnect() {
   clearWalletNote();
   const wallets = availableWallets();
   if (!wallets.length) {
@@ -4175,7 +4184,8 @@ walletConnect.addEventListener("click", () => {
   walletMenu.className = "wallet-menu";
   walletMenu.innerHTML = wallets.map((w) => `<button type="button" class="chip" data-wallet="${w.id}"><span class="wallet-logo" style="background:${w.color}"><img src="${w.logo}" alt="" loading="lazy" onerror="this.remove()"></span>${w.name}</button>`).join("");
   setWalletMenu(true);
-});
+}
+walletConnect.addEventListener("click", startWalletConnect);
 
 walletMenu.addEventListener("click", async (event) => {
   if (event.target.closest(".wallet-mobile-close")) {
