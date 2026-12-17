@@ -1274,16 +1274,6 @@ function freeSlice() {
   return { rows, more };
 }
 
-function freeRecentHeights(n) {
-  const { high, low } = freeRange();
-  const taken = takenHeights();
-  const out = [];
-  for (let h = high; h >= low && out.length < n; h -= 1) {
-    if (!taken.has(h)) out.push(h);
-  }
-  return out;
-}
-
 function storeFreeBlock(block) {
   if (!block || !/^[0-9a-f]{64}$/i.test(block.id || "")) return false;
   const height = Number(block.height);
@@ -1552,27 +1542,166 @@ const specialDialogBody = document.querySelector("#special-dialog-body");
 let specialContext = "made";
 let specialPreviewKey = null;
 
+// Counts for the free range are expensive (the range can be ~1M heights), so
+// they are computed once per [low, high] in chunks and cached. The Inscribed
+// list is small, so its counts are computed directly.
+const specialCountCache = new Map();
+const specialCountWaiters = new Map();
+let primeSieveLimit = 0;
+let primeSieve = null;
+
+function primesUpTo(limit) {
+  if (primeSieve && primeSieveLimit >= limit) return primeSieve;
+  const sieve = new Uint8Array(limit + 1);
+  sieve.fill(1);
+  if (limit >= 0) sieve[0] = 0;
+  if (limit >= 1) sieve[1] = 0;
+  for (let i = 2; i * i <= limit; i += 1) {
+    if (!sieve[i]) continue;
+    for (let j = i * i; j <= limit; j += i) sieve[j] = 0;
+  }
+  primeSieve = sieve;
+  primeSieveLimit = limit;
+  return sieve;
+}
+
+function specialCountKey(context) {
+  if (context !== "free") return `made:${made.length}`;
+  const { high, low } = freeRange();
+  return `free:${low}:${high}`;
+}
+
+function computeSpecialCounts(context, done) {
+  const counts = {};
+  const examples = {};
+  for (const f of SPECIAL_FILTERS) {
+    counts[f.key] = 0;
+    examples[f.key] = [];
+  }
+  const bump = (key, height) => {
+    counts[key] += 1;
+    if (examples[key].length < 3) examples[key].push(height);
+  };
+  if (context !== "free") {
+    for (const item of made) {
+      const height = Number(item.height);
+      for (const f of SPECIAL_FILTERS) if (f.test(height)) bump(f.key, height);
+    }
+    done({ counts, examples });
+    return;
+  }
+  const { high, low } = freeRange();
+  if (high < low) {
+    done({ counts, examples });
+    return;
+  }
+  const sieve = high >= 2 ? primesUpTo(high) : null;
+  let h = low;
+  const step = () => {
+    const end = Math.min(high, h + 20000 - 1);
+    for (; h <= end; h += 1) {
+      const s = String(h);
+      const L = s.length;
+      let rep = L > 1;
+      for (let i = 1; i < L; i += 1) { if (s[i] !== s[0]) { rep = false; break; } }
+      if (rep) bump("repdigit", h);
+      let pal = L > 1;
+      for (let i = 0, j = L - 1; i < j; i += 1, j -= 1) { if (s[i] !== s[j]) { pal = false; break; } }
+      if (pal) bump("palindrome", h);
+      if (L >= 3) {
+        let up = true;
+        let down = true;
+        for (let i = 1; i < L; i += 1) {
+          const d = s.charCodeAt(i) - 48;
+          const p = s.charCodeAt(i - 1) - 48;
+          if (d !== (p + 1) % 10) up = false;
+          if (d !== (p + 9) % 10) down = false;
+        }
+        if (up || down) bump("sequence", h);
+      }
+      if (L >= 4) {
+        let pat = false;
+        for (let k = 1; k <= L / 2; k += 1) {
+          if (L % k !== 0) continue;
+          let ok = true;
+          for (let i = k; i < L; i += 1) { if (s[i] !== s[i % k]) { ok = false; break; } }
+          if (ok) { pat = true; break; }
+        }
+        if (pat) bump("pattern", h);
+      }
+      if (h > 0 && h % 10000 === 0) bump("round", h);
+      if (isSquare(h)) bump("square", h);
+      if (h > 1 && (h & (h - 1)) === 0) bump("power2", h);
+      if (isFibonacci(h)) bump("fibonacci", h);
+      if (sieve && sieve[h]) bump("prime", h);
+      if (PERFECT_NUMBERS.has(h)) bump("perfect", h);
+      if (CONSTANT_HEIGHTS.has(h)) bump("constant", h);
+      if (CURIOSITY_HEIGHTS.has(h)) bump("curiosity", h);
+    }
+    if (h <= high) setTimeout(step, 0);
+    else done({ counts, examples });
+  };
+  step();
+}
+
+function requestSpecialCounts(context, callback) {
+  if (context !== "free") {
+    computeSpecialCounts(context, callback);
+    return;
+  }
+  const key = specialCountKey(context);
+  if (specialCountCache.has(key)) {
+    callback(specialCountCache.get(key));
+    return;
+  }
+  if (specialCountWaiters.has(key)) {
+    specialCountWaiters.get(key).push(callback);
+    return;
+  }
+  specialCountWaiters.set(key, [callback]);
+  computeSpecialCounts(context, (data) => {
+    specialCountCache.set(key, data);
+    const waiters = specialCountWaiters.get(key) || [];
+    specialCountWaiters.delete(key);
+    for (const cb of waiters) cb(data);
+  });
+}
+
+// The range counts include taken heights; drop them (and their examples) so the
+// numbers match what the Inscribe list can actually offer.
+function adjustSpecialCounts(context, data) {
+  const counts = { ...data.counts };
+  const examples = {};
+  for (const f of SPECIAL_FILTERS) examples[f.key] = data.examples[f.key].slice();
+  if (context === "free") {
+    const { high, low } = freeRange();
+    const taken = takenHeights();
+    for (const height of taken) {
+      if (height < low || height > high) continue;
+      for (const f of SPECIAL_FILTERS) {
+        if (!f.test(height)) continue;
+        counts[f.key] -= 1;
+        const index = examples[f.key].indexOf(height);
+        if (index >= 0) examples[f.key].splice(index, 1);
+      }
+    }
+  }
+  return { counts, examples };
+}
+
 function specialDialogHtml(context) {
-  const heights = context === "free" ? freeRecentHeights(25) : made.map((item) => item.height);
   const active = context === "free" ? freeSpecial : special;
   const cards = SPECIAL_FILTERS.map((f) => {
-    const count = heights.reduce((n, h) => n + (f.test(Number(h)) ? 1 : 0), 0);
     const on = active === f.key || specialPreviewKey === f.key;
     return `<button type="button" class="special-card${on ? " on" : ""}" data-special="${f.key}">
       <span class="special-name">${f.label}</span>
-      <span class="special-count">${count}</span>
+      <span class="special-count" data-special-count="${f.key}">…</span>
       <span class="special-eg">${f.example || ""}</span>
     </button>`;
   }).join("");
-  const preview = (() => {
-    const def = specialPreviewKey ? SPECIAL_BY_KEY.get(specialPreviewKey) : null;
-    if (!def) return "";
-    const matches = heights.filter((h) => def.test(Number(h))).slice(0, 3);
-    const list = matches.length
-      ? matches.map((h) => `<span class="special-preview-height">${Number(h).toLocaleString("en-US", { useGrouping: false })}.seal</span>`).join(" · ")
-      : `<span class="special-preview-empty">No match in this list.</span>`;
-    return `<div class="special-preview"><span class="special-preview-label">${def.label}</span> ${list}</div>`;
-  })();
+  const preview = specialPreviewKey
+    ? `<div class="special-preview" id="special-preview"><span class="special-preview-label">${SPECIAL_BY_KEY.get(specialPreviewKey)?.label || ""}</span> <span class="special-preview-list">…</span></div>`
+    : "";
   const apply = specialPreviewKey
     ? `<button type="button" class="inscribe inscribe-primary" id="special-apply">Apply ${SPECIAL_BY_KEY.get(specialPreviewKey)?.label || ""}</button>`
     : "";
@@ -1586,6 +1715,24 @@ function specialDialogHtml(context) {
       <button type="button" class="chip" data-special="all">Clear</button>
     </div>
   `;
+}
+
+function renderSpecialDialog(context) {
+  specialDialogBody.innerHTML = specialDialogHtml(context);
+  requestSpecialCounts(context, (data) => {
+    const adjusted = adjustSpecialCounts(context, data);
+    for (const f of SPECIAL_FILTERS) {
+      const el = specialDialogBody.querySelector(`[data-special-count="${f.key}"]`);
+      if (el) el.textContent = adjusted.counts[f.key];
+    }
+    const previewList = specialDialogBody.querySelector("#special-preview .special-preview-list");
+    if (previewList && specialPreviewKey) {
+      const list = adjusted.examples[specialPreviewKey] || [];
+      previewList.innerHTML = list.length
+        ? list.map((height) => `<span class="special-preview-height">${Number(height).toLocaleString("en-US", { useGrouping: false })}.seal</span>`).join(" · ")
+        : `<span class="special-preview-empty">${context === "free" ? "No match in this range." : "No match in this list."}</span>`;
+    }
+  });
 }
 
 function applySpecial(key) {
@@ -1607,7 +1754,7 @@ function applySpecial(key) {
 function openSpecialDialog(context) {
   specialContext = context;
   specialPreviewKey = null;
-  specialDialogBody.innerHTML = specialDialogHtml(context);
+  renderSpecialDialog(context);
   if (!specialDialog.open) specialDialog.showModal();
   document.querySelector("#special-dialog-close").focus();
 }
@@ -1625,7 +1772,7 @@ specialDialogBody?.addEventListener("click", (event) => {
     return;
   }
   specialPreviewKey = key;
-  specialDialogBody.innerHTML = specialDialogHtml(specialContext);
+  renderSpecialDialog(specialContext);
 });
 
 document.querySelector("#special-dialog-close")?.addEventListener("click", () => specialDialog.close());
