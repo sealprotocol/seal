@@ -95,23 +95,23 @@ function xonly(pubkeyHex) {
 
 // Conservative commit vsize estimate. Overestimating is safe (the change output
 // absorbs the difference); underestimating would underpay the fee.
-function estimateCommitVsize(nIn, payType, hasChange) {
+function estimateCommitVsize(nIn, payType, hasChange, extraOut = 0) {
   const inSize = payType === "tr" ? 58 : 68;
   const commitOut = 43; // P2TR output to the reveal address
   const changeOut = payType === "tr" ? 43 : 31;
-  const base = 11 + nIn * inSize + commitOut + (hasChange ? changeOut : 0);
+  const base = 11 + nIn * inSize + commitOut + (hasChange ? changeOut : 0) + extraOut;
   return Math.ceil(base) + 10; // +10 vB safety margin
 }
 
 // Select confirmed UTXOs until they cover the commit value plus the commit fee.
-function selectCoins(utxos, commitValue, rate, payType) {
+function selectCoins(utxos, commitValue, rate, payType, extraOut = 0) {
   const sorted = [...utxos].sort((a, b) => b.value - a.value);
   const selected = [];
   let total = 0n;
   for (const utxo of sorted) {
     selected.push(utxo);
     total += BigInt(utxo.value);
-    const vsize = estimateCommitVsize(selected.length, payType, true);
+    const vsize = estimateCommitVsize(selected.length, payType, true, extraOut);
     const fee = BigInt(Math.ceil(vsize * rate));
     if (total >= commitValue + fee + DUST) return { selected, total, fee };
   }
@@ -151,6 +151,8 @@ export async function planInscription({
   paymentPubkey,
   ordinalsAddress,
   feeRate,
+  feeSats = 0,
+  feeAddress = "",
   utxos,
   network = "mainnet",
 }) {
@@ -186,13 +188,22 @@ export async function planInscription({
   const inscriptionTotal = inscriptionValue * BigInt(count);
   const commitValue = inscriptionTotal + cpfpChange + revealFee;
 
+  // Optional protocol fee, paid in the commit (visible in the wallet).
+  const projectFee = BigInt(Math.max(0, Math.round(Number(feeSats) || 0)));
+  let feeScript = null;
+  if (projectFee > 0n) {
+    if (!feeAddress) throw new Error("A protocol fee needs a fee address.");
+    feeScript = btc.OutScript.encode(btc.Address(net).decode(feeAddress));
+  }
+  const extraOut = feeScript ? feeScript.length + 9 : 0;
+
   // Payment input script/type.
   const payDec = btc.Address(net).decode(paymentAddress);
   const payScript = btc.OutScript.encode(payDec);
   const payType = payDec.type;
   const tapInternalKey = payType === "tr" ? xonly(paymentPubkey) : undefined;
 
-  const { selected, total, fee: commitFee } = selectCoins(utxos, commitValue, rate, payType);
+  const { selected, total, fee: commitFee } = selectCoins(utxos, commitValue + projectFee, rate, payType, extraOut);
 
   const commit = new btc.Transaction({ customScripts });
   for (const utxo of selected) {
@@ -204,7 +215,8 @@ export async function planInscription({
     });
   }
   commit.addOutputAddress(revealPayment.address, commitValue, net);
-  let change = total - commitValue - commitFee;
+  if (projectFee > 0n) commit.addOutputAddress(feeAddress, projectFee, net);
+  let change = total - commitValue - projectFee - commitFee;
   if (change >= DUST) commit.addOutputAddress(paymentAddress, change, net);
   else change = 0n;
 
@@ -216,6 +228,8 @@ export async function planInscription({
     tempPrivHex: toHex(tempPriv),
     tempPubHex: toHex(tempPub),
     commitValue: commitValue.toString(),
+    feeSats: projectFee.toString(),
+    feeAddress: projectFee > 0n ? feeAddress : "",
     inscriptionValue: inscriptionValue.toString(),
     inscriptionCount: count,
     inscriptionValueTotal: inscriptionTotal.toString(),

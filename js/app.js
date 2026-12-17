@@ -19,6 +19,10 @@ const INSCRIBE_NET = (() => {
     return "mainnet";
   }
 })();
+// Protocol fee, mainnet only: 100 sats per seal, paid in the commit (visible to
+// the wallet). Testnets keep it at zero.
+const SEAL_FEE_PER_SEAL = 100;
+const SEAL_FEE_ADDRESS = "bc1pd7tqhjsuja3xqqaz49ldx9345smj209dzm9sc8wkweje7wty2vjqmuzqs0";
 const BLOCKSTREAM = "https://blockstream.info/api";
 
 async function getJson(url, ms) {
@@ -1703,7 +1707,7 @@ async function inscribeWithWallet(heights, target) {
   const rate = selectedFeeRate();
   show("result", batch ? `Preparing ${unique.length} inscriptions…` : "Preparing the inscription…");
   try {
-    const mod = await import("./inscribe.js?v=10");
+    const mod = await import("./inscribe.js?v=11");
     const addrs = await getAddresses(connected.id);
     historyScope = addrs.ordinals.address || historyScope;
     try { localStorage.setItem("seal.inscribe.address", historyScope); } catch {}
@@ -1750,6 +1754,8 @@ async function inscribeWithWallet(heights, target) {
       paymentPubkey: addrs.payment.pubkey,
       ordinalsAddress: addrs.ordinals.address,
       feeRate: rate,
+      feeSats: INSCRIBE_NET === "mainnet" && SEAL_FEE_ADDRESS ? SEAL_FEE_PER_SEAL * unique.length : 0,
+      feeAddress: SEAL_FEE_ADDRESS,
       utxos: clean,
       network: INSCRIBE_NET,
     });
@@ -3142,6 +3148,9 @@ function inscribeDialogHtml(heights) {
       <label class="chip${inscribeFeeMode === "custom" ? " on" : ""}"><input type="number" id="fee-custom" min="1" max="10000" step="1" value="${customValue}" data-fee-custom> <span>sat/vB</span></label>
     </div>`;
   })() : "";
+  const feeNote = connected && INSCRIBE_NET === "mainnet" && SEAL_FEE_ADDRESS && ordered.length
+    ? `<p class="facts">Protocol fee: ${SEAL_FEE_PER_SEAL} sats per seal · ${ordered.length * SEAL_FEE_PER_SEAL} sats total.</p>`
+    : "";
   const heading = ordered.length
     ? `Inscribe ${ordered.length} ${ordered.length === 1 ? "seal" : "seals"}`
     : "Recent inscriptions";
@@ -3156,6 +3165,7 @@ function inscribeDialogHtml(heights) {
     <p class="inscribe-progress" id="inscribe-dialog-progress" hidden></p>
     <p class="result" id="inscribe-dialog-status" role="status"></p>
     ${feeRow}
+    ${feeNote}
     ${ordered.length ? `<div class="inscribe-actions">
       ${action}
       <button type="button" class="chip" id="inscribe-dialog-cancel">Cancel</button>
@@ -3384,7 +3394,7 @@ async function renderPending() {
     inscribePending.innerHTML = "";
     return;
   }
-  const mod = await import("./inscribe.js?v=10");
+  const mod = await import("./inscribe.js?v=11");
   const records = Object.values(mod.loadPending());
   if (!records.length) {
     inscribePending.hidden = true;
@@ -3449,7 +3459,7 @@ function historyMiniHtml(list, limit = 6, walletId = "", address = "") {
 }
 
 async function renderHistory() {
-  const mod = await import("./inscribe.js?v=10");
+  const mod = await import("./inscribe.js?v=11");
   let all = mod.loadHistory();
   let walletId = connected?.id || "";
   let address = connected ? historyScope : "";
