@@ -3774,6 +3774,22 @@ function openSupportDialog() {
   document.querySelector("#support-dialog-close").focus();
 }
 
+function supportWalletPickerHtml(note = "") {
+  const wallets = availableWallets();
+  const buttons = wallets
+    .map((w) => `<button type="button" class="chip" data-support-wallet="${w.id}"><span class="wallet-logo" style="background:${w.color}"><img src="${w.logo}" alt="" loading="lazy" onerror="this.remove()"></span>${w.name}</button>`)
+    .join("");
+  return `
+    <h3 id="support-dialog-title">Connect a wallet</h3>
+    <p class="facts">Choose the wallet to support with.</p>
+    ${note ? `<p class="facts on">${escapeText(note)}</p>` : ""}
+    ${wallets.length ? `<div class="inscribe-actions">${buttons}</div>` : `<p class="facts on">No wallet detected. Install UniSat, Xverse, Leather, or OKX and reload.</p>`}
+    <div class="inscribe-actions">
+      <button type="button" class="chip" id="support-dialog-cancel">Cancel</button>
+    </div>
+  `;
+}
+
 async function supportWithWallet(amountSats) {
   const mod = await import("./inscribe.js?v=12");
   const addrs = await getAddresses(connected.id);
@@ -3828,8 +3844,23 @@ supportDialogBody?.addEventListener("click", async (event) => {
     return;
   }
   if (event.target.closest("#support-connect")) {
-    supportDialog.close();
-    startWalletConnect();
+    supportDialogBody.innerHTML = supportWalletPickerHtml();
+    return;
+  }
+  if (event.target.closest("#support-dialog-cancel")) {
+    supportDialogBody.innerHTML = supportDialogHtml();
+    return;
+  }
+  const pick = event.target.closest("[data-support-wallet]");
+  if (pick) {
+    const id = pick.dataset.supportWallet;
+    for (const b of supportDialogBody.querySelectorAll("[data-support-wallet]")) b.disabled = true;
+    await doConnect(id);
+    if (connected) {
+      supportDialogBody.innerHTML = supportDialogHtml();
+    } else {
+      supportDialogBody.innerHTML = supportWalletPickerHtml("Could not connect. Try again.");
+    }
     return;
   }
   const pay = event.target.closest("#support-pay");
