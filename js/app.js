@@ -3545,8 +3545,8 @@ async function renderHistory() {
     if (changed) mod.saveHistory(all);
   }
   const list = address
-    ? all.filter((item) => item.address === address && (item.network || "mainnet") === INSCRIBE_NET)
-    : all.filter((item) => item.wallet === walletId && (item.network || "mainnet") === INSCRIBE_NET);
+    ? all.filter((item) => item.address === address)
+    : all.filter((item) => item.wallet === walletId);
   let pending = null;
   let commitConfirmed = false;
   try {
