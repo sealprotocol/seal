@@ -127,6 +127,7 @@ function buildRevealTx({ btc, customScripts, revealPayment, tempPriv, commitTxid
     ...revealPayment,
     txid: commitTxid,
     index: 0,
+    sequence: 0xfffffffd,
     witnessUtxo: { script: revealPayment.script, amount: commitValue },
   });
   // One postage output per inscription, in envelope order. The pointer tag on
@@ -174,7 +175,7 @@ export async function planInscription({
   const tempPub = btc.utils.pubSchnorr(tempPriv);
   const revealPayment = btc.p2tr(undefined, p2tr_ord_reveal(tempPub, inscriptions), net, false, customScripts);
 
-  const rate = Math.max(1, Math.round(Number(feeRate) || 1));
+  const rate = Math.max(1, Math.min(10000, Number(feeRate) || 1));
 
   // Dry-run the reveal to measure its vsize (independent of the amounts).
   const dry = buildRevealTx({
@@ -210,6 +211,7 @@ export async function planInscription({
     commit.addInput({
       txid: utxo.txid,
       index: utxo.vout,
+      sequence: 0xfffffffd,
       witnessUtxo: { script: payScript, amount: BigInt(utxo.value) },
       ...(tapInternalKey ? { tapInternalKey } : {}),
     });
@@ -237,6 +239,7 @@ export async function planInscription({
     revealFee: revealFee.toString(),
     revealVsize,
     inputCount: selected.length,
+    utxos: selected.map((utxo) => ({ txid: utxo.txid, vout: utxo.vout, value: utxo.value })),
     ordinalsAddress,
     paymentAddress,
     paymentPubkey: paymentPubkey || "",
@@ -306,6 +309,42 @@ export async function buildReveal(plan, commitTxid) {
   };
 }
 
+// Rebuild the reveal at a higher fee using the same confirmed commit. The fee
+// is taken from the CPFP change output, so no wallet signature is needed (the
+// reveal is signed by the temporary key). Returns the replacement raw tx.
+export async function bumpReveal(plan, commitTxid, feeRate) {
+  const { btc, p2tr_ord_reveal, OutOrdinalReveal } = await engine();
+  const net = netOf(btc, plan.network);
+  const customScripts = [OutOrdinalReveal];
+  const tempPub = fromHex(plan.tempPubHex);
+  const tempPriv = fromHex(plan.tempPrivHex);
+  const list = Array.isArray(plan.contents) && plan.contents.length ? plan.contents : [plan.content];
+  const inscriptionValue = BigInt(plan.inscriptionValue);
+  const inscriptions = list.map((text, index) => ({
+    tags: { contentType: plan.contentType, pointer: BigInt(index) * inscriptionValue },
+    body: enc.encode(text),
+  }));
+  const revealPayment = btc.p2tr(undefined, p2tr_ord_reveal(tempPub, inscriptions), net, false, customScripts);
+  const commitValue = BigInt(plan.commitValue);
+  const rate = Math.max(1, Math.min(10000, Number(feeRate) || 1));
+  const probe = buildRevealTx({
+    btc, customScripts, revealPayment, tempPriv,
+    commitTxid, commitValue, inscriptionValue, inscriptionCount: list.length,
+    cpfpChange: CPFP_CHANGE, changeAddress: plan.paymentAddress,
+    ordinalsAddress: plan.ordinalsAddress, net,
+  });
+  const revealFee = BigInt(Math.ceil(probe.vsize * rate));
+  const cpfp = commitValue - inscriptionValue * BigInt(list.length) - revealFee;
+  if (cpfp < DUST) throw new Error("The commit output is too small for this fee; use CPFP instead.");
+  const tx = buildRevealTx({
+    btc, customScripts, revealPayment, tempPriv,
+    commitTxid, commitValue, inscriptionValue, inscriptionCount: list.length,
+    cpfpChange: cpfp, changeAddress: plan.paymentAddress,
+    ordinalsAddress: plan.ordinalsAddress, net,
+  });
+  return { hex: toHex(tx.extract()), txid: tx.id, vsize: tx.vsize, fee: revealFee.toString() };
+}
+
 // Build a CPFP child PSBT that bumps a stuck reveal. It spends the reveal's
 // change (output index 1, the user's payment address), so the wallet signs it
 // and the funds stay with the user.
@@ -313,7 +352,7 @@ export async function buildCpfpPsbt(plan, revealTxid, feeRate) {
   const { btc } = await engine();
   const net = netOf(btc, plan.network);
   const cpfpChange = BigInt(plan.cpfpChange);
-  const rate = Math.max(1, Math.round(Number(feeRate) || 1));
+  const rate = Math.max(1, Math.min(10000, Number(feeRate) || 1));
 
   const payDec = btc.Address(net).decode(plan.paymentAddress);
   const payScript = btc.OutScript.encode(payDec);
@@ -336,6 +375,7 @@ export async function buildCpfpPsbt(plan, revealTxid, feeRate) {
   tx.addInput({
     txid: revealTxid,
     index: 1,
+    sequence: 0xfffffffd,
     witnessUtxo: { script: payScript, amount: cpfpChange },
     ...(tapInternalKey ? { tapInternalKey } : {}),
   });
@@ -358,7 +398,7 @@ export async function buildSelfTestPsbt({ paymentAddress, paymentPubkey, utxos, 
   const payScript = btc.OutScript.encode(payDec);
   const payType = payDec.type;
   const tapInternalKey = payType === "tr" ? xonly(paymentPubkey) : undefined;
-  const rate = Math.max(1, Math.round(Number(feeRate) || 1));
+  const rate = Math.max(1, Math.min(10000, Number(feeRate) || 1));
 
   const utxo = [...utxos].sort((a, b) => b.value - a.value)[0];
   if (!utxo) throw new Error("No coins to test with.");

@@ -1707,7 +1707,7 @@ async function inscribeWithWallet(heights, target) {
   const rate = selectedFeeRate();
   show("result", batch ? `Preparing ${unique.length} inscriptions…` : "Preparing the inscription…");
   try {
-    const mod = await import("./inscribe.js?v=11");
+    const mod = await import("./inscribe.js?v=12");
     const addrs = await getAddresses(connected.id);
     historyScope = addrs.ordinals.address || historyScope;
     try { localStorage.setItem("seal.inscribe.address", historyScope); } catch {}
@@ -2087,12 +2087,12 @@ let inscribeFeeMode = (() => { try { return localStorage.getItem("seal.fee.mode"
 let inscribeFeeCustom = (() => { try { return Math.max(1, Number(localStorage.getItem("seal.fee.custom")) || 0); } catch { return 0; } })();
 
 function selectedFeeRate() {
-  const fallback = Math.max(1, Math.round(Number(nextFeeRate) || 1));
+  const fallback = Math.max(1, Number(nextFeeRate) || 1);
   if (inscribeFeeMode === "custom") {
-    return Math.max(1, Math.min(10000, Math.round(Number(inscribeFeeCustom) || fallback)));
+    return Math.max(1, Math.min(10000, Number(inscribeFeeCustom) || fallback));
   }
   const value = Number(feeRates[inscribeFeeMode]);
-  return Math.max(1, Math.round(Number.isFinite(value) && value > 0 ? value : fallback));
+  return Math.max(1, Math.min(10000, Number.isFinite(value) && value > 0 ? value : fallback));
 }
 
 async function reloadFees() {
@@ -3145,7 +3145,7 @@ function inscribeDialogHtml(heights) {
     return `<div class="inscribe-fee" role="group" aria-label="Fee rate">
       <span class="inscribe-fee-label">Fee</span>
       ${chips}
-      <label class="chip${inscribeFeeMode === "custom" ? " on" : ""}"><input type="number" id="fee-custom" min="1" max="10000" step="1" value="${customValue}" data-fee-custom> <span>sat/vB</span></label>
+      <label class="chip${inscribeFeeMode === "custom" ? " on" : ""}"><input type="number" id="fee-custom" min="1" max="10000" step="0.1" value="${customValue}" data-fee-custom> <span>sat/vB</span></label>
     </div>`;
   })() : "";
   const feeNote = connected && INSCRIBE_NET === "mainnet" && SEAL_FEE_ADDRESS && SEAL_FEE_PER_SEAL > 0 && ordered.length
@@ -3273,7 +3273,7 @@ window.addEventListener("resize", () => {
 inscribeDialogBody.addEventListener("input", (event) => {
   const input = event.target.closest("[data-fee-custom]");
   if (!input) return;
-  const value = Math.max(1, Math.min(10000, Math.round(Number(input.value) || 1)));
+  const value = Math.max(1, Math.min(10000, Number(input.value) || 1));
   inscribeFeeCustom = value;
   inscribeFeeMode = "custom";
   try {
@@ -3381,42 +3381,119 @@ inscribeDialogBody.addEventListener("click", async (event) => {
 
 const inscribePending = document.querySelector("#inscribe-pending");
 
+async function inscribeTxStatus(network, txid) {
+  if (!txid) return { confirmed: false };
+  const base = network === "testnet3" ? "https://mempool.space/testnet"
+    : network === "testnet4" ? "https://mempool.space/testnet4"
+    : network === "signet" ? "https://mempool.space/signet"
+    : "https://mempool.space";
+  try {
+    const res = await fetch(`${base}/api/tx/${encodeURIComponent(txid)}/status`, { signal: AbortSignal.timeout(15000) });
+    if (!res.ok) return { confirmed: false };
+    return await res.json();
+  } catch {
+    return { confirmed: false };
+  }
+}
+
 async function renderPending() {
   if (!inscribePending) return;
-  let has = false;
+  const mod = await import("./inscribe.js?v=12");
+  let records = [];
   try {
-    has = Object.keys(JSON.parse(localStorage.getItem("seal.inscribe.pending") || "{}")).length > 0;
+    records = Object.values(mod.loadPending());
   } catch {
-    has = false;
+    records = [];
   }
-  if (!has) {
+  if (!records.length) {
     inscribePending.hidden = true;
     inscribePending.innerHTML = "";
     return;
   }
-  const mod = await import("./inscribe.js?v=11");
-  const records = Object.values(mod.loadPending());
-  if (!records.length) {
+  const record = records[records.length - 1];
+  const net = record.network || "mainnet";
+  const [commitStatus, revealStatus] = await Promise.all([
+    inscribeTxStatus(net, record.commitTxid),
+    inscribeTxStatus(net, record.revealTxid),
+  ]);
+  if (commitStatus.confirmed && revealStatus.confirmed) {
+    mod.clearPending(record.commitTxid);
     inscribePending.hidden = true;
+    inscribePending.innerHTML = "";
     return;
   }
-  const record = records[records.length - 1];
   inscribePending.hidden = false;
-  inscribePending.innerHTML = `Unfinished inscription ${escapeText(record.text || "")}. <button type="button" class="chip" id="inscribe-rebroadcast">Rebroadcast</button>`;
-  const button = inscribePending.querySelector("#inscribe-rebroadcast");
-  button?.addEventListener("click", async () => {
-    button.disabled = true;
-    button.textContent = "Broadcasting…";
+  const state = revealStatus.confirmed
+    ? "reveal confirmed"
+    : commitStatus.confirmed ? "commit confirmed, reveal pending" : "commit pending";
+  inscribePending.innerHTML = `Inscription ${escapeText(record.text || "")} · ${state}. `
+    + `<button type="button" class="chip" id="inscribe-bump">Bump fee</button> `
+    + `<button type="button" class="chip" id="inscribe-rebroadcast">Rebroadcast</button>`;
+  setTimeout(() => { if (!inscribePending.hidden) renderPending(); }, 60000);
+
+  const rebroadcast = inscribePending.querySelector("#inscribe-rebroadcast");
+  rebroadcast?.addEventListener("click", async () => {
+    rebroadcast.disabled = true;
+    rebroadcast.textContent = "Broadcasting…";
     try {
-      await mod.broadcast(record.commitHex, record.network || "mainnet");
-      await mod.broadcast(record.revealHex, record.network || "mainnet");
-      mod.clearPending(record.commitTxid);
+      await mod.broadcast(record.commitHex, net);
+      await mod.broadcast(record.revealHex, net);
       inscribePending.textContent = "Rebroadcast sent.";
       setTimeout(() => { inscribePending.hidden = true; }, 4000);
     } catch (error) {
-      button.disabled = false;
-      button.textContent = "Rebroadcast";
+      rebroadcast.disabled = false;
+      rebroadcast.textContent = "Rebroadcast";
       inscribePending.textContent = `Could not rebroadcast: ${error.message}`;
+    }
+  });
+
+  const bump = inscribePending.querySelector("#inscribe-bump");
+  bump?.addEventListener("click", async () => {
+    bump.disabled = true;
+    bump.textContent = "Bumping…";
+    try {
+      const oldRate = Number(record.revealFee) / Math.max(1, Number(record.revealVsize)) || Number(nextFeeRate) || 1;
+      const rate = Math.max(1, Math.round(Math.max(oldRate * 2, Number(feeRates.fast) || 1, 1) * 10) / 10);
+      if (commitStatus.confirmed) {
+        // Reveal only: same commit, signed by the temporary key. No wallet prompt.
+        const reveal = await mod.bumpReveal(record, record.commitTxid, rate);
+        await mod.broadcast(reveal.hex, net);
+        mod.savePending({ ...record, revealTxid: reveal.txid, revealHex: reveal.hex, revealFee: reveal.fee, revealVsize: reveal.vsize });
+        inscribePending.textContent = `Reveal replaced at ${rate} sat/vB (${reveal.txid.slice(0, 10)}…).`;
+      } else {
+        // Commit still pending: rebuild the whole commit+reveal and re-sign once.
+        if (!connected) throw new Error("Reconnect the wallet to sign the replacement commit.");
+        if (!Array.isArray(record.utxos) || !record.utxos.length) throw new Error("Coin data missing; use Rebroadcast instead.");
+        const plan = await mod.planInscription({
+          contents: record.contents || [record.content],
+          contentType: record.contentType,
+          paymentAddress: record.paymentAddress,
+          paymentPubkey: record.paymentPubkey,
+          ordinalsAddress: record.ordinalsAddress,
+          feeRate: rate,
+          utxos: record.utxos,
+          network: net,
+          feeSats: 0,
+          feeAddress: "",
+        });
+        const signed = await signPsbt(connected.id, plan.commitPsbtBase64, {
+          address: record.paymentAddress,
+          indices: Array.from({ length: plan.inputCount }, (_, i) => i),
+          network: net,
+        });
+        const commit = await mod.finalizeCommit(signed);
+        const reveal = await mod.buildReveal(plan, commit.txid);
+        mod.savePending({ ...plan, commitTxid: commit.txid, commitHex: commit.hex, revealTxid: reveal.txid, revealHex: reveal.hex, wallet: connected.id });
+        await mod.broadcast(commit.hex, net);
+        await mod.broadcast(reveal.hex, net);
+        mod.clearPending(record.commitTxid);
+        inscribePending.textContent = `Replacement commit sent at ${rate} sat/vB (${commit.txid.slice(0, 10)}…).`;
+      }
+      setTimeout(() => { renderPending(); }, 1500);
+    } catch (error) {
+      bump.disabled = false;
+      bump.textContent = "Bump fee";
+      inscribePending.textContent = `Could not bump: ${error.message}`;
     }
   });
 }
@@ -3459,7 +3536,7 @@ function historyMiniHtml(list, limit = 6, walletId = "", address = "") {
 }
 
 async function renderHistory() {
-  const mod = await import("./inscribe.js?v=11");
+  const mod = await import("./inscribe.js?v=12");
   let all = mod.loadHistory();
   let walletId = connected?.id || "";
   let address = connected ? historyScope : "";
