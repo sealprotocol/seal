@@ -471,6 +471,7 @@ function sealNumber(item) {
 function renderMade() {
   madeEl.className = view === "list" ? "gallery list" : "gallery";
   shownSize = pageSize();
+  paintSpecialBadges(recentSpecialBox, "data-filter", "filter", made.map((item) => item.height));
   const query = findInput.value.trim();
   const heightOk = /^(0|[1-9][0-9]*)$/.test(query);
   if (madeState === "loading") {
@@ -683,6 +684,17 @@ function specialLabel(key) {
 }
 function specialMenuButtons(attr, prefix = "") {
   return SPECIAL_FILTERS.map((f) => `<button type="button" class="chip" role="menuitemradio" ${attr}="${prefix}${f.key}" aria-checked="false">${f.label}</button>`).join("");
+}
+function paintSpecialBadges(box, attr, datasetKey, heights) {
+  if (!box) return;
+  for (const btn of box.querySelectorAll(`[${attr}]`)) {
+    const raw = btn.dataset[datasetKey] || "";
+    const key = raw.startsWith("special:") ? raw.slice(8) : raw;
+    const def = SPECIAL_BY_KEY.get(key);
+    if (!def) continue;
+    const count = heights.reduce((n, h) => n + (def.test(Number(h)) ? 1 : 0), 0);
+    btn.textContent = `${def.label} (${count})`;
+  }
 }
 const recentSpecialBox = document.querySelector("#recent-special");
 if (recentSpecialBox) recentSpecialBox.innerHTML = specialMenuButtons("data-filter", "special:");
@@ -1279,6 +1291,16 @@ function freeSlice() {
   return { rows, more };
 }
 
+function freeRecentHeights(n) {
+  const { high, low } = freeRange();
+  const taken = takenHeights();
+  const out = [];
+  for (let h = high; h >= low && out.length < n; h -= 1) {
+    if (!taken.has(h)) out.push(h);
+  }
+  return out;
+}
+
 function storeFreeBlock(block) {
   if (!block || !/^[0-9a-f]{64}$/i.test(block.id || "")) return false;
   const height = Number(block.height);
@@ -1392,6 +1414,7 @@ function renderFree() {
     return;
   }
   const { rows, more } = freeSlice();
+  paintSpecialBadges(freeSpecialItemsBox, "data-free-special", "freeSpecial", freeRecentHeights(25));
   if (!rows.length && freePage > 1) {
     freePage = 1;
     renderFree();
