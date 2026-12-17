@@ -3162,7 +3162,7 @@ function inscribeDialogHtml(heights) {
     : "";
   const supportRow = connected && INSCRIBE_NET === "mainnet" && SEAL_FEE_ADDRESS
     ? `<div class="inscribe-support" role="group" aria-label="Support Seal Protocol">
-      <label class="chip${supportEnabled ? " on" : ""}"><input type="checkbox" id="support-toggle" data-support-toggle${supportEnabled ? " checked" : ""}> <span>Sostieni Seal Protocol</span></label>
+      <label class="chip${supportEnabled ? " on" : ""}"><input type="checkbox" id="support-toggle" data-support-toggle${supportEnabled ? " checked" : ""}> <span>Support Seal Protocol</span></label>
       <label class="chip"><input type="number" id="support-sats" min="500" max="10000000" step="100" value="${Math.max(500, Number(supportSats) || 1000)}" data-support-sats${supportEnabled ? "" : " disabled"}> <span>sats</span></label>
       <button type="button" class="chip chip-mini" data-support-preset="1000">1k</button>
       <button type="button" class="chip chip-mini" data-support-preset="5000">5k</button>
@@ -3731,7 +3731,7 @@ function supportDialogHtml() {
   const presets = [1000, 5000, 10000, 50000];
   const chips = presets.map((v) => `<button type="button" class="chip${supportAmount === v ? " on" : ""}" data-support-amount="${v}">${v >= 1000 ? `${v / 1000}k` : v}</button>`).join("");
   const action = connected
-    ? `<button type="button" class="inscribe inscribe-primary" id="support-pay">Sostieni con ${Number(supportAmount).toLocaleString("en-US", { useGrouping: false })} sats <span class="inscribe-arrow" aria-hidden="true">→</span></button>`
+    ? `<button type="button" class="inscribe inscribe-primary" id="support-pay">Support with ${Number(supportAmount).toLocaleString("en-US", { useGrouping: false })} sats <span class="inscribe-arrow" aria-hidden="true">→</span></button>`
     : `<button type="button" class="inscribe inscribe-outline" id="support-connect">Connect wallet</button>`;
   return `
     <div class="support-hero">
@@ -3740,16 +3740,16 @@ function supportDialogHtml() {
 ░░░░▀▀█░█▀▀░█▀█░█░░
 ░▀░░▀▀▀░▀▀▀░▀░▀░▀▀▀</pre>
     </div>
-    <h3 id="support-dialog-title">Sostieni Seal Protocol</h3>
-    <p class="facts">Seal Protocol è libero e senza fee. Se ti è stato utile, puoi sostenerlo con qualsiasi importo in sats. Nessun obbligo, nessun account.</p>
-    <div class="support-amounts" role="group" aria-label="Importo">
+    <h3 id="support-dialog-title">Support Seal Protocol</h3>
+    <p class="facts">Seal Protocol is free and has no fees. If it has been useful to you, you can support it with any amount in sats. No obligation, no account.</p>
+    <div class="support-amounts" role="group" aria-label="Amount">
       ${chips}
       <label class="chip"><input type="number" id="support-custom" min="500" max="10000000" step="100" value="${Math.max(500, Number(supportAmount) || 1000)}" data-support-custom> <span>sats</span></label>
     </div>
     <p class="result" id="support-status" role="status">${supportStatus}</p>
     <div class="inscribe-actions">${action}</div>
     <div class="support-address">
-      <p class="facts">Oppure invia a questo indirizzo:</p>
+      <p class="facts">Or send to this address:</p>
       <code class="support-addr" id="support-addr">${SEAL_FEE_ADDRESS}</code>
       <button type="button" class="chip" id="support-copy">Copy address</button>
     </div>
@@ -3829,7 +3829,7 @@ supportDialogBody?.addEventListener("click", async (event) => {
     pay.textContent = "Sending…";
     try {
       const txid = await supportWithWallet(supportAmount);
-      supportStatus = `<span class="good">Grazie! Inviato.</span> <a class="seal-id" href="${mempoolTxUrl(INSCRIBE_NET, txid)}" target="_blank" rel="noopener noreferrer">${escapeText(shortId(txid))}</a>`;
+      supportStatus = `<span class="good">Thank you! Sent.</span> <a class="seal-id" href="${mempoolTxUrl(INSCRIBE_NET, txid)}" target="_blank" rel="noopener noreferrer">${escapeText(shortId(txid))}</a>`;
       supportDialogBody.innerHTML = supportDialogHtml();
     } catch (error) {
       if (status) { status.className = "result bad"; status.textContent = error?.message || "Something went wrong."; }
