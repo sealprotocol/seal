@@ -3128,13 +3128,13 @@ function inscribeDialogHtml(heights) {
   })();
   const walletAddress = shortAddress(connected?.accounts?.[0] || "");
   const action = connected
-    ? `<button type="button" class="inscribe inscribe-with" id="inscribe-dialog-wallet" data-heights="${ordered.join(",")}" title="Inscribe with the connected wallet">${walletLogo}<span class="inscribe-wallet-name">${escapeText(walletName)}</span><span class="inscribe-wallet-addr">${escapeText(walletAddress)}</span></button>`
+    ? `<button type="button" class="inscribe inscribe-with inscribe-primary" id="inscribe-dialog-wallet" data-heights="${ordered.join(",")}" title="Inscribe with ${escapeText(walletName)}${walletAddress ? " · " + escapeText(walletAddress) : ""}">${walletLogo}<span class="inscribe-wallet-name">${escapeText(walletName)}</span><span class="inscribe-arrow" aria-hidden="true">→</span></button>${marketBlock}`
     : PUBLIC_SITE
       ? `<div class="inscribe-market">
-          <button type="button" class="inscribe" id="inscribe-dialog-markets" aria-haspopup="true" aria-expanded="false">Link Web <span class="caret" aria-hidden="true">▾</span></button>
+          <button type="button" class="inscribe inscribe-outline" id="inscribe-dialog-markets" aria-haspopup="true" aria-expanded="false">Link Web <span class="caret" aria-hidden="true">▾</span></button>
           <div class="market-menu" id="inscribe-market-menu" role="menu" hidden>${marketOptions}</div>
         </div>`
-      : `<button type="button" class="inscribe" id="inscribe-dialog-connect">Connect wallet</button>`;
+      : `<button type="button" class="inscribe inscribe-outline" id="inscribe-dialog-connect">Connect wallet</button>`;
   const leatherNote = connected?.id === "leather"
     ? `<p class="facts on">Leather ended Ordinals support on May 18, 2026: it treats every coin as plain bitcoin and won't protect inscribed coins. Our server-side check (UniSat + blockspace.to) still filters them before building the transaction.</p>`
     : "";
