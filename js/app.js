@@ -3434,8 +3434,21 @@ function historyWalletLabel(id) {
   return provider ? provider.name : "";
 }
 
-function historyMiniHtml(list, limit = 6, walletId = "", address = "", pending = null, commitConfirmed = false) {
-  const items = list.slice(-limit).reverse();
+const HISTORY_PAGE = 25;
+
+// mempool.space transaction URL for the record's network (mainnet by default).
+function mempoolTxUrl(network, txid) {
+  const base = network === "testnet3" ? "https://mempool.space/testnet"
+    : network === "testnet4" ? "https://mempool.space/testnet4"
+    : network === "signet" ? "https://mempool.space/signet"
+    : "https://mempool.space";
+  return `${base}/tx/${encodeURIComponent(txid)}`;
+}
+
+function historyMiniHtml(list, limit = HISTORY_PAGE, walletId = "", address = "", pending = null, commitConfirmed = false) {
+  // The log is stored newest-first (addHistory unshifts), so the first `limit`
+  // entries are the most recent ones.
+  const items = list.slice(0, limit);
   const label = historyWalletLabel(walletId);
   const who = [label, address ? shortAddress(address) : ""].filter(Boolean).join(" \u00b7 ");
   const title = who ? `Recent inscriptions \u00b7 ${escapeText(who)}` : "Recent inscriptions";
@@ -3447,27 +3460,37 @@ function historyMiniHtml(list, limit = 6, walletId = "", address = "", pending =
     const link = id
       ? `<a class="seal-id" href="https://ordinals.com/inscription/${encodeURIComponent(id)}" target="_blank" rel="noopener noreferrer">${escapeText(shortId(id))}</a>`
       : "";
+    const tx = item.revealTxid
+      ? `<a class="seal-id" href="${mempoolTxUrl(item.network, item.revealTxid)}" target="_blank" rel="noopener noreferrer" title="View transaction on mempool.space">tx</a>`
+      : "";
     const isPending = Boolean(pending && item.commitTxid && item.commitTxid === pending.commitTxid);
     if (isPending) matched = true;
-    return `<li><span class="mono">${escapeText(item.text || `${item.height}.seal`)}</span> ${link} <small>${escapeText(historyTime(item.at))}</small>${isPending ? controls : ""}</li>`;
+    return `<li><span class="mono">${escapeText(item.text || `${item.height}.seal`)}</span> ${link} ${tx} <small>${escapeText(historyTime(item.at))}</small>${isPending ? controls : ""}</li>`;
   });
   if (pending && !matched) {
     const id = pending.revealTxid ? `${pending.revealTxid}i0` : "";
     const link = id
       ? `<a class="seal-id" href="https://ordinals.com/inscription/${encodeURIComponent(id)}" target="_blank" rel="noopener noreferrer">${escapeText(shortId(id))}</a>`
       : "";
-    rows.unshift(`<li><span class="mono">${escapeText(pending.text || "")}</span> ${link}${controls}</li>`);
+    const tx = pending.revealTxid
+      ? `<a class="seal-id" href="${mempoolTxUrl(pending.network, pending.revealTxid)}" target="_blank" rel="noopener noreferrer" title="View transaction on mempool.space">tx</a>`
+      : "";
+    rows.unshift(`<li><span class="mono">${escapeText(pending.text || "")}</span> ${link} ${tx}${controls}</li>`);
   }
   const body = rows.length
     ? `<ul class="inscribe-history-list">${rows.join("")}</ul>`
     : `<p class="facts">No inscriptions yet for this wallet on this device.</p>`;
-  return `<h4 class="inscribe-mini-title">${title}</h4>${body}`;
+  const more = list.length > HISTORY_PAGE
+    ? `<button type="button" class="chip chip-mini" data-history-more style="margin-top:8px">${historyExpanded ? "Show less" : `Show all (${list.length})`}</button>`
+    : "";
+  return `<h4 class="inscribe-mini-title">${title}</h4>${body}${more}`;
 }
 
 let pendingRecord = null;
 let pendingCommitConfirmed = false;
 let pendingCommitFee = 0;
 let pendingCommitVsize = 0;
+let historyExpanded = false;
 
 async function renderHistory() {
   const mod = await import("./inscribe.js?v=12");
@@ -3524,7 +3547,8 @@ async function renderHistory() {
   pendingCommitConfirmed = commitConfirmed;
   if (freeHistory) freeHistory.hidden = !(list.length || pending);
   const box = document.querySelector("#inscribe-dialog-history");
-  if (box) box.innerHTML = historyMiniHtml(list, 6, walletId, address, pending, commitConfirmed);
+  const limit = historyExpanded ? Math.max(HISTORY_PAGE, list.length) : HISTORY_PAGE;
+  if (box) box.innerHTML = historyMiniHtml(list, limit, walletId, address, pending, commitConfirmed);
 }
 
 function bumpOldRate() {
@@ -3628,6 +3652,11 @@ async function rebroadcastPending(button) {
 }
 
 inscribeDialogBody.addEventListener("click", async (event) => {
+  if (event.target.closest("[data-history-more]")) {
+    historyExpanded = !historyExpanded;
+    renderHistory();
+    return;
+  }
   const bump = event.target.closest("[data-pending-bump]");
   if (bump) {
     showBumpEditor(bump);
