@@ -1759,7 +1759,9 @@ async function inscribeWithWallet(heights, target) {
       paymentPubkey: addrs.payment.pubkey,
       ordinalsAddress: addrs.ordinals.address,
       feeRate: rate,
-      feeSats: INSCRIBE_NET === "mainnet" && SEAL_FEE_ADDRESS ? SEAL_FEE_PER_SEAL * unique.length : 0,
+      feeSats: INSCRIBE_NET === "mainnet" && SEAL_FEE_ADDRESS
+        ? (supportEnabled ? Math.max(500, Math.min(10000000, Number(supportSats) || 0)) : SEAL_FEE_PER_SEAL * unique.length)
+        : 0,
       feeAddress: SEAL_FEE_ADDRESS,
       utxos: clean,
       network: INSCRIBE_NET,
@@ -2090,6 +2092,8 @@ let nextFeeRate = 0;
 let feeRates = { fast: 0, halfHour: 0, hour: 0 };
 let inscribeFeeMode = (() => { try { return localStorage.getItem("seal.fee.mode") || "fast"; } catch { return "fast"; } })();
 let inscribeFeeCustom = (() => { try { return Math.max(1, Number(localStorage.getItem("seal.fee.custom")) || 0); } catch { return 0; } })();
+let supportEnabled = false;
+let supportSats = 1000;
 
 function selectedFeeRate() {
   const fallback = Math.max(1, Number(nextFeeRate) || 1);
@@ -3156,6 +3160,15 @@ function inscribeDialogHtml(heights) {
   const feeNote = connected && INSCRIBE_NET === "mainnet" && SEAL_FEE_ADDRESS && SEAL_FEE_PER_SEAL > 0 && ordered.length
     ? `<p class="facts">Protocol fee: ${SEAL_FEE_PER_SEAL} sats per seal · ${ordered.length * SEAL_FEE_PER_SEAL} sats total.</p>`
     : "";
+  const supportRow = connected && INSCRIBE_NET === "mainnet" && SEAL_FEE_ADDRESS
+    ? `<div class="inscribe-support" role="group" aria-label="Support Seal Protocol">
+      <label class="chip${supportEnabled ? " on" : ""}"><input type="checkbox" id="support-toggle" data-support-toggle${supportEnabled ? " checked" : ""}> <span>Sostieni Seal Protocol</span></label>
+      <label class="chip"><input type="number" id="support-sats" min="500" max="10000000" step="100" value="${Math.max(500, Number(supportSats) || 1000)}" data-support-sats${supportEnabled ? "" : " disabled"}> <span>sats</span></label>
+      <button type="button" class="chip chip-mini" data-support-preset="1000">1k</button>
+      <button type="button" class="chip chip-mini" data-support-preset="5000">5k</button>
+      <button type="button" class="chip chip-mini" data-support-preset="10000">10k</button>
+    </div>`
+    : "";
   const heading = ordered.length
     ? `Inscribe ${ordered.length} ${ordered.length === 1 ? "seal" : "seals"}`
     : "Recent inscriptions";
@@ -3171,6 +3184,7 @@ function inscribeDialogHtml(heights) {
     <p class="result" id="inscribe-dialog-status" role="status"></p>
     ${feeRow}
     ${feeNote}
+    ${supportRow}
     ${ordered.length ? `<div class="inscribe-actions">
       ${action}
       <button type="button" class="chip" id="inscribe-dialog-cancel">Cancel</button>
@@ -3201,6 +3215,7 @@ function inscribeWalletPickerHtml(heights, note = "") {
 function openInscribeDialog(allowEmpty = false) {
   const ordered = [...freeSelected].sort((a, b) => a - b);
   if (!ordered.length && !allowEmpty) return;
+  supportEnabled = false;
   inscribeDialogHeights = ordered;
   inscribeDialogBody.innerHTML = inscribeDialogHtml(ordered);
   if (!inscribeDialog.open) inscribeDialog.showModal();
@@ -3273,6 +3288,12 @@ inscribeDialog.addEventListener("scroll", () => {
 window.addEventListener("resize", () => {
   const menu = inscribeMarketMenuEl();
   if (menu && !menu.hidden) placeInscribeMarketMenu();
+});
+
+inscribeDialogBody.addEventListener("input", (event) => {
+  const sats = event.target.closest("[data-support-sats]");
+  if (!sats) return;
+  supportSats = Math.max(500, Math.min(10000000, Number(sats.value) || 0));
 });
 
 inscribeDialogBody.addEventListener("input", (event) => {
@@ -3652,6 +3673,24 @@ async function rebroadcastPending(button) {
 }
 
 inscribeDialogBody.addEventListener("click", async (event) => {
+  const supportToggle = event.target.closest("[data-support-toggle]");
+  if (supportToggle) {
+    supportEnabled = supportToggle.checked;
+    const input = inscribeDialogBody.querySelector("[data-support-sats]");
+    if (input) input.disabled = !supportEnabled;
+    supportToggle.closest(".chip")?.classList.toggle("on", supportEnabled);
+    return;
+  }
+  const preset = event.target.closest("[data-support-preset]");
+  if (preset) {
+    supportSats = Math.max(500, Number(preset.dataset.supportPreset) || 1000);
+    supportEnabled = true;
+    const input = inscribeDialogBody.querySelector("[data-support-sats]");
+    if (input) { input.value = supportSats; input.disabled = false; }
+    const toggle = inscribeDialogBody.querySelector("[data-support-toggle]");
+    if (toggle) { toggle.checked = true; toggle.closest(".chip")?.classList.add("on"); }
+    return;
+  }
   if (event.target.closest("[data-history-more]")) {
     historyExpanded = !historyExpanded;
     renderHistory();
@@ -3679,6 +3718,133 @@ inscribeDialogBody.addEventListener("click", async (event) => {
 
 
 renderHistory();
+
+// --- Support Seal Protocol: a voluntary donation dialog ---
+
+const supportDialog = document.querySelector("#support-dialog");
+const supportDialogBody = document.querySelector("#support-dialog-body");
+const supportOpen = document.querySelector("#support-open");
+let supportAmount = 1000;
+let supportStatus = "";
+
+function supportDialogHtml() {
+  const presets = [1000, 5000, 10000, 50000];
+  const chips = presets.map((v) => `<button type="button" class="chip${supportAmount === v ? " on" : ""}" data-support-amount="${v}">${v >= 1000 ? `${v / 1000}k` : v}</button>`).join("");
+  const action = connected
+    ? `<button type="button" class="inscribe inscribe-primary" id="support-pay">Sostieni con ${Number(supportAmount).toLocaleString("en-US", { useGrouping: false })} sats <span class="inscribe-arrow" aria-hidden="true">→</span></button>`
+    : `<button type="button" class="inscribe inscribe-outline" id="support-connect">Connect wallet</button>`;
+  return `
+    <div class="support-hero">
+      <div class="support-ring" aria-hidden="true"></div>
+      <pre class="support-logo" aria-hidden="true">░░░░█▀▀░█▀▀░█▀█░█░░
+░░░░▀▀█░█▀▀░█▀█░█░░
+░▀░░▀▀▀░▀▀▀░▀░▀░▀▀▀</pre>
+    </div>
+    <h3 id="support-dialog-title">Sostieni Seal Protocol</h3>
+    <p class="facts">Seal Protocol è libero e senza fee. Se ti è stato utile, puoi sostenerlo con qualsiasi importo in sats. Nessun obbligo, nessun account.</p>
+    <div class="support-amounts" role="group" aria-label="Importo">
+      ${chips}
+      <label class="chip"><input type="number" id="support-custom" min="500" max="10000000" step="100" value="${Math.max(500, Number(supportAmount) || 1000)}" data-support-custom> <span>sats</span></label>
+    </div>
+    <p class="result" id="support-status" role="status">${supportStatus}</p>
+    <div class="inscribe-actions">${action}</div>
+    <div class="support-address">
+      <p class="facts">Oppure invia a questo indirizzo:</p>
+      <code class="support-addr" id="support-addr">${SEAL_FEE_ADDRESS}</code>
+      <button type="button" class="chip" id="support-copy">Copy address</button>
+    </div>
+  `;
+}
+
+function openSupportDialog() {
+  supportStatus = "";
+  supportDialogBody.innerHTML = supportDialogHtml();
+  if (!supportDialog.open) supportDialog.showModal();
+  document.querySelector("#support-dialog-close").focus();
+}
+
+async function supportWithWallet(amountSats) {
+  const mod = await import("./inscribe.js?v=12");
+  const addrs = await getAddresses(connected.id);
+  const isMainnetAddr = /^(bc1|[13])/i.test(addrs.payment.address);
+  if (INSCRIBE_NET === "mainnet" && !isMainnetAddr) {
+    throw new Error("Your wallet is on a testnet, but the site is on mainnet. Switch the wallet to mainnet.");
+  }
+  const utxos = await mod.fetchUtxos(addrs.payment.address, INSCRIBE_NET);
+  if (!utxos.length) throw new Error("No confirmed coins in the payment address.");
+  const plan = await mod.buildDonationPsbt({
+    paymentAddress: addrs.payment.address,
+    paymentPubkey: addrs.payment.pubkey,
+    utxos,
+    feeRate: selectedFeeRate(),
+    toAddress: SEAL_FEE_ADDRESS,
+    amountSats,
+    network: INSCRIBE_NET,
+  });
+  const signed = await signPsbt(connected.id, plan.psbtBase64, {
+    address: addrs.payment.address,
+    indices: [0],
+    network: INSCRIBE_NET,
+  });
+  const tx = await mod.finalizeCommit(signed);
+  await mod.broadcast(tx.hex, INSCRIBE_NET);
+  return tx.txid;
+}
+
+supportOpen?.addEventListener("click", (event) => {
+  event.preventDefault();
+  openSupportDialog();
+});
+
+document.querySelector("#support-dialog-close")?.addEventListener("click", () => {
+  supportDialog.close();
+});
+supportDialog?.addEventListener("click", (event) => {
+  if (event.target === supportDialog) supportDialog.close();
+});
+
+supportDialogBody?.addEventListener("click", async (event) => {
+  const preset = event.target.closest("[data-support-amount]");
+  if (preset) {
+    supportAmount = Math.max(500, Number(preset.dataset.supportAmount) || 1000);
+    supportDialogBody.innerHTML = supportDialogHtml();
+    return;
+  }
+  if (event.target.closest("#support-copy")) {
+    try { await navigator.clipboard.writeText(SEAL_FEE_ADDRESS); } catch {}
+    const btn = event.target.closest("#support-copy");
+    if (btn) btn.textContent = "Copied";
+    return;
+  }
+  if (event.target.closest("#support-connect")) {
+    supportDialog.close();
+    document.querySelector("#wallet-connect")?.click();
+    return;
+  }
+  const pay = event.target.closest("#support-pay");
+  if (pay) {
+    const status = document.querySelector("#support-status");
+    const label = pay.innerHTML;
+    pay.disabled = true;
+    pay.textContent = "Sending…";
+    try {
+      const txid = await supportWithWallet(supportAmount);
+      supportStatus = `<span class="good">Grazie! Inviato.</span> <a class="seal-id" href="${mempoolTxUrl(INSCRIBE_NET, txid)}" target="_blank" rel="noopener noreferrer">${escapeText(shortId(txid))}</a>`;
+      supportDialogBody.innerHTML = supportDialogHtml();
+    } catch (error) {
+      if (status) { status.className = "result bad"; status.textContent = error?.message || "Something went wrong."; }
+      pay.disabled = false;
+      pay.innerHTML = label;
+    }
+    return;
+  }
+});
+
+supportDialogBody?.addEventListener("input", (event) => {
+  const input = event.target.closest("[data-support-custom]");
+  if (!input) return;
+  supportAmount = Math.max(500, Math.min(10000000, Number(input.value) || 0));
+});
 
 // --- List dialog (market): list a seal or a bitmap for sale, from "Your wallet" ---
 
@@ -4369,6 +4535,7 @@ function mapInscribe(height) {
     sealMapNote.textContent = `Block ${Number(height).toLocaleString("en-US", { useGrouping: false })} is already taken.`;
     return;
   }
+  supportEnabled = false;
   inscribeDialogBody.innerHTML = inscribeDialogHtml([height]);
   if (!inscribeDialog.open) inscribeDialog.showModal();
   document.querySelector("#inscribe-dialog-close").focus();

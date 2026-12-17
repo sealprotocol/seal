@@ -418,6 +418,43 @@ export async function buildSelfTestPsbt({ paymentAddress, paymentPubkey, utxos, 
   return { psbtBase64: b64encode(tx.toPSBT(0)), inputCount: 1 };
 }
 
+// Build a plain payment PSBT: send `amountSats` to `toAddress` from the wallet's
+// payment address, with the change back to the same address. Used by the
+// "Support Seal Protocol" flow (a voluntary donation, not an inscription).
+export async function buildDonationPsbt({ paymentAddress, paymentPubkey, utxos, feeRate, toAddress, amountSats, network = "mainnet" }) {
+  const { btc } = await engine();
+  const net = netOf(btc, network);
+  const payDec = btc.Address(net).decode(paymentAddress);
+  const payScript = btc.OutScript.encode(payDec);
+  const payType = payDec.type;
+  const tapInternalKey = payType === "tr" ? xonly(paymentPubkey) : undefined;
+  const rate = Math.max(1, Math.min(10000, Number(feeRate) || 1));
+  const toDec = btc.Address(net).decode(toAddress);
+  const toType = toDec.type;
+  const amount = BigInt(Math.max(0, Math.floor(Number(amountSats) || 0)));
+  if (amount < DUST) throw new Error("The amount is below the dust threshold.");
+  const inSize = payType === "tr" ? 58 : 68;
+  const outSize = (type) => type === "tr" ? 43 : 31;
+  const vsize = 11 + inSize + outSize(payType) + outSize(toType);
+  const fee = BigInt(Math.ceil(vsize * rate));
+  // Pick the smallest confirmed coin that covers the amount plus the fee.
+  const utxo = [...utxos].sort((a, b) => a.value - b.value).find((u) => BigInt(u.value) >= amount + fee);
+  if (!utxo) throw new Error("Not enough confirmed coins for this amount.");
+  const change = BigInt(utxo.value) - amount - fee;
+  if (change > 0n && change < DUST) throw new Error("The change would be dust; adjust the amount.");
+  const tx = new btc.Transaction();
+  tx.addInput({
+    txid: utxo.txid,
+    index: utxo.vout,
+    sequence: 0xfffffffd,
+    witnessUtxo: { script: payScript, amount: BigInt(utxo.value) },
+    ...(tapInternalKey ? { tapInternalKey } : {}),
+  });
+  tx.addOutputAddress(toAddress, amount, net);
+  if (change >= DUST) tx.addOutputAddress(paymentAddress, change, net);
+  return { psbtBase64: b64encode(tx.toPSBT(0)), inputCount: 1, fee: fee.toString(), amount: amount.toString() };
+}
+
 // --- network helpers ---
 
 // Fetch UTXOs for an address from the first reachable mempool. By default only
