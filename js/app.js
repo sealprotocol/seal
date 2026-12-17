@@ -3169,9 +3169,8 @@ function inscribeDialogHtml(heights) {
     ${ordered.length ? `<div class="inscribe-actions">
       ${action}
       <button type="button" class="chip" id="inscribe-dialog-cancel">Cancel</button>
-    </div>` : `<div class="inscribe-actions"><button type="button" class="chip" id="inscribe-dialog-cancel">Close</button></div>`}
+    </div>` : ""}
     ${!connected && PUBLIC_SITE && ordered.length ? `<p class="facts">Each option is a <strong>web link</strong>: it opens that market's inscribe page with the text ready (or to paste).</p>` : ""}
-    <div id="inscribe-dialog-pending" class="inscribe-pending-inline" hidden></div>
     <div id="inscribe-dialog-history"></div>
   `;
 }
@@ -3472,7 +3471,7 @@ async function renderPending() {
   const mod = await import("./inscribe.js?v=12");
   let records = [];
   try { records = Object.values(mod.loadPending()); } catch { records = []; }
-  const targets = [inscribePending, document.querySelector("#inscribe-dialog-pending")].filter(Boolean);
+  const targets = [document.querySelector("#inscribe-dialog-pending")].filter(Boolean);
   if (!targets.length) return;
   const hideAll = () => { for (const t of targets) { t.hidden = true; t.innerHTML = ""; } };
   if (!records.length) { hideAll(); return; }
@@ -3525,7 +3524,7 @@ function historyMiniHtml(list, limit = 6, walletId = "", address = "") {
       }).join("")}
     </ul>`
     : `<p class="facts">No inscriptions yet for this wallet on this device.</p>`;
-  return `<h4 class="inscribe-mini-title">${title}</h4>${body}`;
+  return `<div id="inscribe-dialog-pending" class="inscribe-pending-inline" hidden></div><h4 class="inscribe-mini-title">${title}</h4>${body}`;
 }
 
 async function renderHistory() {
