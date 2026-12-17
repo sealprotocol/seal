@@ -39,6 +39,11 @@ let yourFilter = "all";
 let yourPage = 1;
 const YOUR_PAGE_SIZE = 10;
 const YOUR_FILTER_LABELS = { all: "All", pairs: "Pairs", bitmaps: "Bitmap only", seals: "Seal only" };
+let marketBitmaps = new Map(); // height -> { okx, satflow, unisat, ow, at }
+let marketBitmapsLoading = false;
+let marketBitmapsPromise = Promise.resolve();
+const marketBitmapsQueue = new Set();
+const MARKET_BITMAP_TTL = 60000;
 
 function escapeText(value) {
   return String(value).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/"/g, "&quot;");
@@ -891,18 +896,124 @@ function yourPagerHtml(pages) {
   return `${prev}${count}${next}`;
 }
 
+function marketBitmapFresh(height) {
+  const entry = marketBitmaps.get(height);
+  return Boolean(entry && Date.now() - entry.at < MARKET_BITMAP_TTL);
+}
+
+async function refreshMarketBitmaps(heights) {
+  for (const height of heights) {
+    if (Number.isInteger(height) && !marketBitmapFresh(height)) marketBitmapsQueue.add(height);
+  }
+  if (!marketBitmapsQueue.size) return marketBitmapsPromise;
+  if (marketBitmapsLoading) return marketBitmapsPromise;
+  marketBitmapsLoading = true;
+  marketBitmapsPromise = (async () => {
+    try {
+      while (marketBitmapsQueue.size) {
+        const wanted = [...marketBitmapsQueue].slice(0, 20);
+        for (const height of wanted) marketBitmapsQueue.delete(height);
+        const response = await fetch("/api/markets/bitmaps", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ heights: wanted }),
+          signal: AbortSignal.timeout(60000),
+        });
+        if (!response.ok) throw new Error(`markets ${response.status}`);
+        const data = await response.json();
+        for (const height of wanted) {
+          marketBitmaps.set(height, {
+            okx: data.okx?.[String(height)] || { listed: false },
+            satflow: data.satflow?.[String(height)] || { listed: false },
+            unisat: data.unisat?.[String(height)] || { listed: false },
+            ow: data.ow?.[String(height)] || null,
+            at: Date.now(),
+          });
+        }
+        renderWallet();
+      }
+    } catch {
+      for (const height of marketBitmapsQueue) {
+        marketBitmaps.set(height, { okx: { listed: false }, satflow: { listed: false }, unisat: { listed: false }, ow: null, at: Date.now() });
+      }
+      marketBitmapsQueue.clear();
+    } finally {
+      marketBitmapsLoading = false;
+    }
+  })();
+  return marketBitmapsPromise;
+}
+
+function bitmapActionHtml(height, addresses) {
+  const bitmapListing = listingFor("bitmap", height);
+  const markets = marketBitmaps.get(height);
+  const isMine = (seller) => Boolean(seller && addresses.has(seller));
+  if (yourBitmaps.has(height)) {
+    const external = [];
+    if (markets?.okx?.listed && markets.okx.price) external.push({ market: "OKX", price: markets.okx.price, href: `https://web3.okx.com/nft/asset/btc/${encodeURIComponent(markets.okx.id)}` });
+    if (markets?.satflow?.listed && markets.satflow.price) external.push({ market: "Satflow", price: markets.satflow.price, href: `https://www.satflow.com/ordinal/${encodeURIComponent(markets.satflow.id)}` });
+    if (markets?.unisat?.listed && markets.unisat.price) external.push({ market: "UniSat", price: markets.unisat.price, href: `https://unisat.io/inscription/${encodeURIComponent(markets.unisat.id)}` });
+    if (markets?.ow?.price) external.push({ market: "Ordinals Wallet", price: markets.ow.price, href: `https://ordinalswallet.com/inscription/${encodeURIComponent(markets.ow.id)}` });
+    external.sort((a, b) => a.price - b.price);
+    const bestExternal = external[0];
+    const cls = bitmapListing ? "list-link listed" : "list-link";
+    const label = bitmapListing ? btcLabel(bitmapListing.price) : "List";
+    const listButton = `<button type="button" class="${cls}" data-list-bitmap="${height}">${label}</button>`;
+    return bestExternal
+      ? `<a class="list-link" href="${bestExternal.href}" target="_blank" rel="noopener" title="Your listing on ${bestExternal.market}">Listed by you · ${bestExternal.market}</a>${listButton}`
+      : listButton;
+  }
+  const candidates = [];
+  if (bitmapListing) candidates.push({ market: ".seal market", price: Number(bitmapListing.price), href: "/market.html", mine: isMine(bitmapListing.seller) });
+  if (markets?.okx?.listed && markets.okx.price) candidates.push({ market: "OKX", price: markets.okx.price, href: `https://web3.okx.com/nft/asset/btc/${encodeURIComponent(markets.okx.id)}`, mine: isMine(markets.okx.seller) });
+  if (markets?.satflow?.listed && markets.satflow.price) candidates.push({ market: "Satflow", price: markets.satflow.price, href: `https://www.satflow.com/ordinal/${encodeURIComponent(markets.satflow.id)}`, mine: false });
+  if (markets?.unisat?.listed && markets.unisat.price) candidates.push({ market: "UniSat", price: markets.unisat.price, href: `https://unisat.io/inscription/${encodeURIComponent(markets.unisat.id)}`, mine: isMine(markets.unisat.seller) });
+  if (markets?.ow?.price) candidates.push({ market: "Ordinals Wallet", price: markets.ow.price, href: `https://ordinalswallet.com/inscription/${encodeURIComponent(markets.ow.id)}`, mine: isMine(markets.ow.seller) });
+  candidates.sort((a, b) => a.price - b.price);
+  const best = candidates[0];
+  const mine = candidates.some((item) => item.mine);
+  if (best && !mine) {
+    const external = best.market !== ".seal market";
+    return `<a class="list-link listed" href="${best.href}"${external ? ' target="_blank" rel="noopener"' : ""} title="Buy on ${best.market}">Buy · ${btcLabel(best.price)}</a>`;
+  }
+  if (best && mine) {
+    const external = best.market !== ".seal market";
+    return `<a class="list-link" href="${best.href}"${external ? ' target="_blank" rel="noopener"' : ""} title="Your listing on ${best.market}">Listed by you · ${best.market}</a>`;
+  }
+  if (!markets) return `<span class="wb-label">Checking markets…</span>`;
+  return `<span class="wb-label">Not for sale</span>`;
+}
+
+function sealActionHtml(height, addresses) {
+  const seal = sealByHeight(height);
+  const sealListing = listingFor("seal", height);
+  const holdsSeal = Boolean(seal && addresses.has(seal.address));
+  if (holdsSeal) {
+    const cls = sealListing ? "list-link listed" : "list-link";
+    const label = sealListing ? btcLabel(sealListing.price) : "List";
+    return `<button type="button" class="${cls}" data-list-seal="${height}">${label}</button>`;
+  }
+  if (sealListing) {
+    if (addresses.has(sealListing.seller)) return `<a class="list-link" href="/market.html" title="Your listing">Listed by you</a>`;
+    return `<a class="list-link listed" href="/market.html" title="Buy on .seal market">Buy · ${btcLabel(sealListing.price)}</a>`;
+  }
+  return `<span class="wb-label">Not for sale</span>`;
+}
+
 function walletEntry(height, addresses) {
   const seal = sealByHeight(height);
   const holdsSeal = Boolean(seal && addresses.has(seal.address));
   const holdsBitmap = yourBitmaps.has(height);
-  const sealListing = listingFor("seal", height);
-  const bitmapListing = listingFor("bitmap", height);
+  const bitmapAddress = yourBitmaps.get(height)?.address || "";
+  const sameOwner = Boolean(holdsSeal && holdsBitmap && seal?.address && seal.address === bitmapAddress);
 
   let sealSlot;
   if (seal) {
     const block = storedBlock(seal);
     const glyph = block ? glyphImage(block) : "";
-    sealSlot = `<div class="wb-slot wb-seal ${holdsSeal ? "held" : "elsewhere"}">${glyph}<span class="wb-label">${holdsSeal ? `${height}.seal` : "held elsewhere"}</span></div>`;
+    const state = holdsSeal ? "held" : "elsewhere";
+    const label = holdsSeal ? `${height}.seal` : "held elsewhere";
+    sealSlot = `<div class="wb-slot wb-seal ${state}" data-seal-height="${height}" tabindex="0" role="button">${glyph}<span class="wb-label">${label}</span></div>`;
   } else {
     sealSlot = `<div class="wb-slot wb-seal none"><span class="wb-empty">no seal</span><span class="wb-label">not inscribed</span></div>`;
   }
@@ -910,28 +1021,22 @@ function walletEntry(height, addresses) {
   let bitmapSlot;
   if (holdsBitmap) {
     const picture = bitmapSvgCache.has(height) ? dataImage(bitmapSvgCache.get(height), `${height}.bitmap.svg`) : bitmapGlyph(height);
-    bitmapSlot = `<div class="wb-slot wb-bitmap held">${picture}<span class="wb-label">${height}.bitmap</span></div>`;
+    bitmapSlot = `<div class="wb-slot wb-bitmap held" data-bitmap-height="${height}" tabindex="0" role="button">${picture}<span class="wb-label">${height}.bitmap</span></div>`;
   } else {
     if (!bitmapSvgCache.has(height)) scheduleBitmap(height);
     const picture = bitmapSvgCache.has(height) ? dataImage(bitmapSvgCache.get(height), `${height}.bitmap.svg`) : bitmapGlyph(height);
     bitmapSlot = `<div class="wb-slot wb-bitmap elsewhere">${picture}<span class="wb-label">${height}.bitmap</span></div>`;
   }
 
-  let sealAction = "";
-  if (holdsSeal) {
-    const cls = sealListing ? "list-link listed" : "list-link";
-    const label = sealListing ? btcLabel(sealListing.price) : "List";
-    sealAction = `<button type="button" class="${cls}" data-list-seal="${height}">${label}</button>`;
-  }
-  let bitmapAction = "";
-  if (holdsBitmap) {
-    const cls = bitmapListing ? "list-link listed" : "list-link";
-    const label = bitmapListing ? btcLabel(bitmapListing.price) : "List";
-    bitmapAction = `<button type="button" class="${cls}" data-list-bitmap="${height}">${label}</button>`;
-  }
+  const pair = sameOwner
+    ? `<button type="button" class="pair-badge pair-badge-btn" data-pair-info="${height}"><span class="pair-complete-icon" aria-hidden="true">i</span> Pair complete</button>`
+    : "";
 
-  return `<article class="wallet-block" data-height="${height}">
-    <div class="wb-head"><span class="wb-height">Block ${Number(height).toLocaleString("en-US", { useGrouping: false })}</span></div>
+  const sealAction = sealActionHtml(height, addresses);
+  const bitmapAction = bitmapActionHtml(height, addresses);
+
+  return `<article class="wallet-block${sameOwner ? " pair" : ""}" data-height="${height}">
+    <div class="wb-head"><span class="wb-height">Block ${Number(height).toLocaleString("en-US", { useGrouping: false })}</span>${pair}</div>
     <div class="wb-pair">
       <div class="wb-col">${sealSlot}${sealAction ? `<div class="wb-actions">${sealAction}</div>` : ""}</div>
       <div class="wb-col">${bitmapSlot}${bitmapAction ? `<div class="wb-actions">${bitmapAction}</div>` : ""}</div>
@@ -997,6 +1102,8 @@ function renderWallet() {
   yourPage = Math.min(Math.max(yourPage, 1), pages);
   const start = (yourPage - 1) * YOUR_PAGE_SIZE;
   const shown = list.slice(start, start + YOUR_PAGE_SIZE);
+  const stale = shown.filter((height) => !marketBitmapFresh(height));
+  if (stale.length) refreshMarketBitmaps(stale);
   yourWallet.innerHTML = shown.map((height) => walletEntry(height, addresses)).join("");
   if (pages > 1) {
     yourPages.hidden = false;
@@ -1092,6 +1199,62 @@ async function reloadListings() {
   renderSale();
   if (connected) renderWallet();
 }
+
+// --- Info dialog: the seal or bitmap of a block, with owner and action ---
+
+const infoDialog = document.querySelector("#info-dialog");
+const infoDialogBody = document.querySelector("#info-dialog-body");
+
+function openInfoDialog(kind, height) {
+  height = Number(height);
+  const addresses = new Set(connected?.accounts || []);
+  let html;
+  if (kind === "seal") {
+    const seal = sealByHeight(height);
+    if (!seal) return;
+    const block = storedBlock(seal);
+    const picture = block ? glyphImage(block) : "";
+    const inscription = seal.id ? `<p class="mono"><a href="https://ordinals.com/inscription/${encodeURIComponent(seal.id)}" target="_blank" rel="noopener noreferrer">${escapeText(seal.id)}</a></p>` : "";
+    const owner = seal.address ? `<p class="mono"><a href="https://mempool.space/address/${encodeURIComponent(seal.address)}" target="_blank" rel="noopener noreferrer">${escapeText(seal.address)}</a></p>` : "";
+    html = `
+      <div class="seal-dialog-top">
+        ${picture}
+        <div>
+          <h3 id="info-dialog-title">${height}.seal</h3>
+          <p class="facts">${rings(height)} circles${block ? ` · ${Number(block.tx_count).toLocaleString("en-US", { useGrouping: false })} tx` : ""}</p>
+          <div class="wb-actions">${sealActionHtml(height, addresses)}</div>
+        </div>
+      </div>
+      <h4>Owner</h4>${owner || `<p class="mono muted">The holder is not in the list.</p>`}
+      <h4>Inscription</h4>${inscription || `<p class="mono muted">The inscription id could not be read.</p>`}
+    `;
+  } else {
+    const bitmap = yourBitmaps.get(height);
+    const picture = bitmapSvgCache.has(height) ? dataImage(bitmapSvgCache.get(height), `${height}.bitmap.svg`) : bitmapGlyph(height);
+    const inscription = bitmap?.id ? `<p class="mono"><a href="https://ordinals.com/inscription/${encodeURIComponent(bitmap.id)}" target="_blank" rel="noopener noreferrer">${escapeText(bitmap.id)}</a></p>` : "";
+    const owner = bitmap?.address ? `<p class="mono"><a href="https://mempool.space/address/${encodeURIComponent(bitmap.address)}" target="_blank" rel="noopener noreferrer">${escapeText(bitmap.address)}</a></p>` : "";
+    html = `
+      <div class="seal-dialog-top">
+        ${picture}
+        <div>
+          <h3 id="info-dialog-title">${height}.bitmap</h3>
+          <p class="facts">block ${Number(height).toLocaleString("en-US", { useGrouping: false })}</p>
+          <div class="wb-actions">${bitmapActionHtml(height, addresses)}</div>
+        </div>
+      </div>
+      ${owner ? `<h4>Owner</h4>${owner}` : ""}
+      ${inscription ? `<h4>Inscription</h4>${inscription}` : ""}
+    `;
+  }
+  infoDialogBody.innerHTML = html;
+  if (!infoDialog.open) infoDialog.showModal();
+  document.querySelector("#info-dialog-close").focus();
+}
+
+infoDialog.addEventListener("click", (event) => {
+  if (event.target === infoDialog) infoDialog.close();
+});
+document.querySelector("#info-dialog-close").addEventListener("click", () => infoDialog.close());
 
 // --- List dialog: list a seal or a bitmap for sale (same as the home page) ---
 
@@ -1328,6 +1491,26 @@ yourWallet.addEventListener("click", (event) => {
     openListDialog("bitmap", Number(listBitmap.dataset.listBitmap));
     return;
   }
+  if (event.target.closest("a")) return;
+  const sealSlot = event.target.closest("[data-seal-height]");
+  if (sealSlot) {
+    openInfoDialog("seal", Number(sealSlot.dataset.sealHeight));
+    return;
+  }
+  const bitmapSlot = event.target.closest("[data-bitmap-height]");
+  if (bitmapSlot) {
+    openInfoDialog("bitmap", Number(bitmapSlot.dataset.bitmapHeight));
+    return;
+  }
+});
+
+yourWallet.addEventListener("keydown", (event) => {
+  if (event.key !== "Enter" && event.key !== " ") return;
+  const slot = event.target.closest("[data-seal-height], [data-bitmap-height]");
+  if (!slot || event.target !== slot) return;
+  event.preventDefault();
+  if (slot.dataset.sealHeight) openInfoDialog("seal", Number(slot.dataset.sealHeight));
+  else if (slot.dataset.bitmapHeight) openInfoDialog("bitmap", Number(slot.dataset.bitmapHeight));
 });
 
 yourPages.addEventListener("click", (event) => {
