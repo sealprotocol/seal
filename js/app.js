@@ -2734,6 +2734,11 @@ function openWalletDrawer() {
   if (!walletDialog.open) walletDialog.showModal();
 }
 
+function scrollWalletDrawerTop() {
+  const body = walletDialog.querySelector(".wallet-drawer-body");
+  if (body) body.scrollTop = 0;
+}
+
 function yourSeals() {
   if (!connected) return [];
   const addresses = new Set(connected.accounts);
@@ -4739,7 +4744,11 @@ yourWallet.addEventListener("click", (event) => {
   if (event.target.closest("a")) return;
   const bitmapSlot = event.target.closest("[data-bitmap-height]");
   if (bitmapSlot) {
-    openBitmapDialog(Number(bitmapSlot.dataset.bitmapHeight));
+    const height = Number(bitmapSlot.dataset.bitmapHeight);
+    // Same panel as the seal slot: when the block has a seal, open the pair
+    // sheet (seal + bitmap); only a bitmap-only block opens the bitmap dialog.
+    if (made.find((entry) => entry.height === height)) openSeal(height);
+    else openBitmapDialog(height);
     return;
   }
   const sealSlot = event.target.closest("[data-seal-height]");
@@ -4751,8 +4760,11 @@ yourWallet.addEventListener("keydown", (event) => {
   const slot = event.target.closest("[data-seal-height], [data-bitmap-height]");
   if (!slot || event.target !== slot) return;
   event.preventDefault();
-  if (slot.dataset.bitmapHeight) openBitmapDialog(Number(slot.dataset.bitmapHeight));
-  else if (slot.dataset.sealHeight) openSeal(Number(slot.dataset.sealHeight));
+  if (slot.dataset.bitmapHeight) {
+    const height = Number(slot.dataset.bitmapHeight);
+    if (made.find((entry) => entry.height === height)) openSeal(height);
+    else openBitmapDialog(height);
+  } else if (slot.dataset.sealHeight) openSeal(Number(slot.dataset.sealHeight));
 });
 
 yourPages.addEventListener("click", (event) => {
@@ -4761,6 +4773,7 @@ yourPages.addEventListener("click", (event) => {
   if (button.dataset.yourPage === "prev") yourPage -= 1;
   else if (button.dataset.yourPage === "next") yourPage += 1;
   renderYourWallet();
+  scrollWalletDrawerTop();
 });
 
 yourFilters?.addEventListener("click", (event) => {
@@ -4769,6 +4782,7 @@ yourFilters?.addEventListener("click", (event) => {
   yourFilter = button.dataset.yourFilter;
   yourPage = 1;
   renderYourWallet();
+  scrollWalletDrawerTop();
 });
 
 // "Select all" on the Bitmap only filter: add every bitmap-only height to the
