@@ -6,6 +6,7 @@ import { bitmapSvg } from "./bitmap.js?v=6";
 import { glyphSvg } from "./glyph.js?v=11";
 import { allWallets, availableWallets, clearConnection, connectWallet, isMobileDevice, loadConnection, saveConnection } from "./wallet.js?v=18";
 import { listingKind, loadListings, loadBtcPrice, usdForSats } from "./market-lib.js?v=5";
+import { SPECIAL_FILTERS, SHAPE_FILTERS, SHAPE_BY_KEY, CANONICAL_SHAPES, shapeOf, shapeMatches, shapeIcon, specialLabel, rings } from "./filters.js?v=1";
 
 const marketMade = document.querySelector("#market-made");
 const marketStatus = document.querySelector("#market-status");
@@ -237,6 +238,8 @@ function setMarketKind(kind) {
   if (kind === marketKind) return;
   marketKind = kind;
   marketFilter = "all";
+  marketSpecial = "all";
+  paintMarketSpecialButton();
   for (const button of marketKindButtons) {
     const on = button.dataset.marketKind === kind;
     button.classList.toggle("on", on);
@@ -265,12 +268,22 @@ marketViewEl.addEventListener("click", (event) => {
   renderSale();
 });
 
-function rings(height) {
-  return Math.max(1, 5 - Math.floor(Number(height) / 210000));
-}
-
 function filteredListings() {
-  const rows = activeListings().filter((listing) => listingKind(listing) === marketKind);
+  let rows = activeListings().filter((listing) => listingKind(listing) === marketKind);
+  if (marketKind === "seal" && marketSpecial !== "all") {
+    rows = rows.filter((listing) => {
+      const seal = sealByHeight(listing.height);
+      const block = seal ? storedBlock(seal) : null;
+      if (!block) return false;
+      if (marketSpecial.startsWith("shape:")) {
+        const def = SHAPE_BY_KEY.get(marketSpecial.slice(6));
+        const shape = shapeOf(block.id);
+        return def && shape ? def.test(shape) : false;
+      }
+      const def = SPECIAL_FILTERS.find((f) => f.key === marketSpecial);
+      return def ? def.test(Number(listing.height)) : true;
+    });
+  }
   if (marketFilter.startsWith("era:")) {
     const era = marketFilter.slice(4);
     return rows.filter((listing) => String(rings(Number(listing.height))) === era);
@@ -287,6 +300,147 @@ function filteredListings() {
   }
   return sorted;
 }
+
+// --- Special filters (Numbers / Shapes), applied to the seal listings ---
+
+const marketSpecialOpen = document.querySelector("#market-special-open");
+const marketSpecialDialog = document.querySelector("#market-special-dialog");
+const marketSpecialBody = document.querySelector("#market-special-body");
+let marketSpecial = "all";
+let marketSpecialTab = "numbers";
+let marketSpecialInfoOpen = false;
+
+function marketSealItems() {
+  return activeListings()
+    .filter((listing) => listingKind(listing) === "seal")
+    .map((listing) => {
+      const seal = sealByHeight(listing.height);
+      const block = seal ? storedBlock(seal) : null;
+      return block ? { height: Number(listing.height), block, seal, listing } : null;
+    })
+    .filter(Boolean);
+}
+
+function marketSpecialLabel() {
+  return marketSpecial === "all" ? "Special" : `Special: ${specialLabel(marketSpecial)}`;
+}
+
+function paintMarketSpecialButton() {
+  if (!marketSpecialOpen) return;
+  marketSpecialOpen.hidden = marketKind !== "seal";
+  const on = marketSpecial !== "all";
+  marketSpecialOpen.classList.toggle("on", on);
+  marketSpecialOpen.textContent = marketSpecialLabel();
+}
+
+function marketNumericGridHtml(items) {
+  const cards = SPECIAL_FILTERS.map((f) => {
+    const on = marketSpecial === f.key;
+    const count = items.filter((item) => f.test(item.height)).length;
+    return `<button type="button" class="special-card${on ? " on" : ""}" data-market-special="${f.key}">
+      <span class="special-name">${f.label}</span>
+      <span class="special-count">${count}</span>
+      <span class="special-eg">${f.example || ""}</span>
+    </button>`;
+  }).join("");
+  return `<div class="special-grid">${cards}</div>`;
+}
+
+function marketShapeGridHtml(items) {
+  const groups = ["Density", "Topology", "Structure", "Symmetry"];
+  return groups.map((group) => {
+    const cards = SHAPE_FILTERS.filter((f) => f.group === group).map((f) => {
+      const key = `shape:${f.key}`;
+      const on = marketSpecial === key;
+      const matches = shapeMatches(f, items);
+      const sample = matches[0] ? shapeOf(matches[0].block.id) : null;
+      const icon = shapeIcon(sample ? sample.grid : CANONICAL_SHAPES[f.key]);
+      const example = matches.length === 0 ? `<span class="special-example">example</span>` : "";
+      return `<button type="button" class="special-card shape-card${on ? " on" : ""}" data-market-special="${key}">
+        <span class="shape-icon">${icon}</span>
+        <span class="special-name">${f.label}</span>
+        <span class="special-count">${matches.length}</span>
+        <span class="special-eg">${f.hint}</span>
+        ${example}
+      </button>`;
+    }).join("");
+    return `<div class="special-group"><h4 class="special-group-title">${group}</h4><div class="special-grid">${cards}</div></div>`;
+  }).join("");
+}
+
+function marketSpecialHtml() {
+  const items = marketSealItems();
+  const showShapes = marketSpecialTab === "shapes";
+  const tabs = `
+    <div class="special-tabs" role="tablist" aria-label="Special filters">
+      <button type="button" class="chip${marketSpecialTab === "numbers" ? " on" : ""}" data-market-special-tab="numbers" role="tab" aria-selected="${marketSpecialTab === "numbers" ? "true" : "false"}">Numbers</button>
+      <button type="button" class="chip${marketSpecialTab === "shapes" ? " on" : ""}" data-market-special-tab="shapes" role="tab" aria-selected="${marketSpecialTab === "shapes" ? "true" : "false"}">Shapes</button>
+      ${showShapes ? `<button type="button" class="chip special-info-toggle" id="market-special-info-toggle" aria-expanded="${marketSpecialInfoOpen ? "true" : "false"}" aria-label="About shapes">i</button>` : ""}
+    </div>`;
+  const info = showShapes ? `
+    <div class="special-info" id="market-special-info"${marketSpecialInfoOpen ? "" : " hidden"}>
+      <p><strong>Reading shapes</strong></p>
+      <p>Each card is a way to read a seal's picture. The number is how many listed seals match.</p>
+      <p>When no listed seal matches yet, the icon is an example of that shape.</p>
+      <p>Shapes index seals by rarity: rarer shapes have fewer matches.</p>
+      <p class="special-info-legend"><span class="special-info-dot real"></span> real seal <span class="special-info-dot example"></span> example</p>
+    </div>` : "";
+  const grid = showShapes ? marketShapeGridHtml(items) : marketNumericGridHtml(items);
+  return `
+    <h3 id="market-special-title">Special filters</h3>
+    <p class="facts">${showShapes ? "Show only the listed seals whose picture has a given shape." : "Show only the listed seals whose block height matches a pattern."}</p>
+    ${tabs}
+    ${info}
+    ${grid}
+    <div class="inscribe-actions">
+      <button type="button" class="chip" data-market-special="all">Clear</button>
+    </div>
+  `;
+}
+
+function renderMarketSpecial() {
+  if (!marketSpecialBody) return;
+  marketSpecialBody.innerHTML = marketSpecialHtml();
+}
+
+function openMarketSpecial() {
+  marketSpecialInfoOpen = false;
+  marketSpecialTab = marketSpecial.startsWith("shape:") ? "shapes" : "numbers";
+  renderMarketSpecial();
+  if (!marketSpecialDialog.open) marketSpecialDialog.showModal();
+  document.querySelector("#market-special-close").focus();
+}
+
+function applyMarketSpecial(key) {
+  marketSpecial = key;
+  paintMarketSpecialButton();
+  renderSale();
+  marketSpecialDialog.close();
+}
+
+marketSpecialOpen?.addEventListener("click", openMarketSpecial);
+document.querySelector("#market-special-close")?.addEventListener("click", () => marketSpecialDialog.close());
+marketSpecialDialog?.addEventListener("click", (event) => { if (event.target === marketSpecialDialog) marketSpecialDialog.close(); });
+
+marketSpecialBody?.addEventListener("click", (event) => {
+  if (event.target.closest("#market-special-info-toggle")) {
+    marketSpecialInfoOpen = !marketSpecialInfoOpen;
+    const info = marketSpecialBody.querySelector("#market-special-info");
+    const toggle = marketSpecialBody.querySelector("#market-special-info-toggle");
+    if (info) info.hidden = !marketSpecialInfoOpen;
+    if (toggle) toggle.setAttribute("aria-expanded", marketSpecialInfoOpen ? "true" : "false");
+    return;
+  }
+  const tab = event.target.closest("[data-market-special-tab]");
+  if (tab) {
+    marketSpecialTab = tab.dataset.marketSpecialTab;
+    renderMarketSpecial();
+    return;
+  }
+  const card = event.target.closest("[data-market-special]");
+  if (!card) return;
+  applyMarketSpecial(card.dataset.marketSpecial);
+});
 
 // The menu is position: fixed and placed here, because html/body overflow-x:
 // hidden clips absolute menus in Firefox (same as the Inscribed filter).
@@ -531,6 +685,7 @@ async function load() {
 connected = loadConnection();
 paintWallet();
 paintMarketMenu();
+paintMarketSpecialButton();
 load();
 refreshBtcPrice();
 setInterval(refreshBtcPrice, 300000);

@@ -51,6 +51,7 @@
             <button type="button" class="chip recent-toggle" id="market-recent-toggle" aria-haspopup="true" aria-expanded="false" aria-pressed="false">All <span class="caret" aria-hidden="true">▾</span></button>
             <div class="recent-menu" id="market-recent-menu" role="menu" hidden></div>
           </div>
+          <button type="button" class="chip" id="market-special-open">Special</button>
         </div>
         <div class="view-switch" id="market-view" role="group" aria-label="View">
           <button type="button" class="chip on" data-market-view="grid" aria-pressed="true">Grid</button>
@@ -67,6 +68,13 @@
     <a class="foot-link" href="/how/">How a .seal works</a>
   </footer>
 
-  <script type="module" src="/js/market.js?v=15"></script>
+  <dialog id="market-special-dialog" class="seal-dialog special-dialog" aria-labelledby="market-special-title">
+    <div class="seal-dialog-bar">
+      <button type="button" class="chip" id="market-special-close">Close</button>
+    </div>
+    <div id="market-special-body"></div>
+  </dialog>
+
+  <script type="module" src="/js/market.js?v=16"></script>
 </body>
 </html>
