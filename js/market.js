@@ -2,7 +2,7 @@
 // seals.json. Listing happens on the home page (the list dialog); this page is
 // for browsing only. No transaction here: no signature, no PSBT, no custody.
 
-import { bitmapSvg, bitmapLayout } from "./bitmap.js?v=7";
+import { bitmapSvg, bitmapLayout, logTxSize } from "./bitmap.js?v=7";
 import { glyphSvg } from "./glyph.js?v=11";
 import { allWallets, availableWallets, clearConnection, connectWallet, isMobileDevice, loadConnection, saveConnection } from "./wallet.js?v=18";
 import { listingKind, loadListings, loadBtcPrice, usdForSats } from "./market-lib.js?v=5";
@@ -301,7 +301,7 @@ function filteredListings() {
       }
       if (marketSpecial.startsWith("form:")) {
         const def = FORM_FILTERS.find((f) => f.key === marketSpecial.slice(5));
-        const layout = bitmapLayout(values);
+        const layout = bitmapForm(values);
         return def && layout ? def.test(layout) : false;
       }
       return true;
@@ -354,13 +354,29 @@ const TX_FILTERS = [
 ];
 
 const FORM_FILTERS = [
-  { key: "mesh", label: "Mesh", hint: "many small squares", test: (l) => l.slots >= 20 && l.max <= 2 },
+  { key: "monolith", label: "Monolith", hint: "one huge square", test: (l) => l.count >= 2 && l.frac >= 0.6 },
   { key: "mosaic", label: "Mosaic", hint: "mixed sizes", test: (l) => l.max - l.min >= 3 },
   { key: "spire", label: "Spire", hint: "taller than wide", test: (l) => l.height > l.width * 1.2 },
   { key: "banner", label: "Banner", hint: "wider than tall", test: (l) => l.width > l.height * 1.2 },
   { key: "scatter", label: "Scatter", hint: "few squares", test: (l) => l.slots <= 5 },
   { key: "packed", label: "Packed", hint: "many squares", test: (l) => l.slots >= 20 },
 ];
+
+// bitmapLayout plus the area fraction of the largest square (max^2 / sum of
+// size^2), used by the Monolith filter: one square dominating the picture.
+function bitmapForm(values) {
+  const layout = bitmapLayout(values);
+  if (!layout) return null;
+  let sumSq = 0;
+  let max = 0;
+  for (const value of values) {
+    const size = logTxSize(value);
+    sumSq += size * size;
+    if (size > max) max = size;
+  }
+  layout.frac = sumSq ? (max * max) / sumSq : 0;
+  return layout;
+}
 
 const BITMAP_ICONS = {
   solo: [1],
@@ -372,7 +388,7 @@ const BITMAP_ICONS = {
   // Form icons: each value maps to a square side via logTxSize, so the chosen
   // sat totals give a layout that reads as the name (fine grid, coarse grid,
   // mixed sizes, tall column, wide strip, few squares).
-  mesh: Array(30).fill(100000),
+  monolith: [5000000000, 100000, 100000, 100000],
   mosaic: [100000, 100000, 5000000, 50000000, 500000000, 5000000000],
   spire: [5000000000, 5000000000, 5000000000],
   banner: [625000000, 100000, 100000],
@@ -383,9 +399,8 @@ const BITMAP_ICONS = {
 // Real block examples for the filter icons (found on-chain), one distinct block
 // per category so no two filters show the same picture. The icon always uses
 // this example (not the listed bitmap: a single listing can match several forms
-// at once, which made the icons identical). mesh (max<=2) is impossible today
-// because the coinbase is always large (size >= 4 until ~2045), so it falls back
-// to the canonical icon; banner has no distinct real block yet either.
+// at once, which made the icons identical). banner has no distinct real block
+// yet, so it falls back to the canonical icon above.
 const BITMAP_EXAMPLES = {
   solo: 0,
   duo: 170,
@@ -393,7 +408,7 @@ const BITMAP_EXAMPLES = {
   quartet: 546,
   quintet: 54872,
   swarm: 979999,
-  mesh: null,
+  monolith: 187,
   mosaic: 978000,
   spire: 2813,
   banner: null,
@@ -440,7 +455,7 @@ function marketBitmapGridHtml(items, tab) {
     const on = marketSpecial === key;
     const matches = items.filter((item) => {
       if (tab === "form") {
-        const layout = bitmapLayout(item.values);
+        const layout = bitmapForm(item.values);
         return layout && f.test(layout);
       }
       return f.test(item.values.length);
