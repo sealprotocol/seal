@@ -1287,6 +1287,18 @@ body.has-tray { padding-bottom: 72px; }
 .inscribe-history-list .chip-mini { padding: 1px 6px; font-size: 11px; margin-left: 4px; }
 .pending-state { color: var(--orange); font-size: 11px; }
 .pending-error { color: var(--red); font-size: 11px; }
+.pending-controls { display: inline-flex; align-items: center; gap: 4px; }
+.pending-rate {
+  width: 54px;
+  background: transparent;
+  border: 1px solid var(--line);
+  color: var(--text);
+  font-family: var(--mono);
+  font-size: 11px;
+  padding: 1px 4px;
+}
+.pending-rate:focus { outline: none; border-color: var(--orange); }
+
 
 
 

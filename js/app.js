@@ -3419,7 +3419,7 @@ function historyMiniHtml(list, limit = 6, walletId = "", address = "", pending =
   const who = [label, address ? shortAddress(address) : ""].filter(Boolean).join(" \u00b7 ");
   const title = who ? `Recent inscriptions \u00b7 ${escapeText(who)}` : "Recent inscriptions";
   const state = commitConfirmed ? "commit confirmed, reveal pending" : "commit pending";
-  const controls = ` <span class="pending-state">\u00b7 ${state}</span> <button type="button" class="chip chip-mini" data-pending-bump>Bump</button> <button type="button" class="chip chip-mini" data-pending-rebroadcast>Rebroadcast</button>`;
+  const controls = ` <span class="pending-controls"><span class="pending-state">· ${state}</span> <button type="button" class="chip chip-mini" data-pending-bump>Bump</button> <button type="button" class="chip chip-mini" data-pending-rebroadcast>Rebroadcast</button></span>`;
   let matched = false;
   const rows = items.map((item) => {
     const id = item.revealTxid ? `${item.revealTxid}i${Number(item.inscriptionIndex) || 0}` : "";
@@ -3499,7 +3499,22 @@ async function renderHistory() {
   if (box) box.innerHTML = historyMiniHtml(list, 6, walletId, address, pending, commitConfirmed);
 }
 
-async function bumpPending(button) {
+function bumpProposal() {
+  const record = pendingRecord;
+  if (!record) return 1;
+  const oldRate = Number(record.revealFee) / Math.max(1, Number(record.revealVsize)) || Number(nextFeeRate) || 1;
+  return Math.max(1, Math.round(Math.max(oldRate * 2, Number(feeRates.fast) || 1, 1) * 10) / 10);
+}
+
+function showBumpEditor(button) {
+  const holder = button.closest("li")?.querySelector(".pending-controls");
+  if (!holder) return;
+  const proposed = bumpProposal();
+  holder.innerHTML = `<span class="pending-state">New rate</span> <input type="number" class="pending-rate" min="1" max="10000" step="0.1" value="${proposed}" data-pending-rate> <span class="pending-state">sat/vB</span> <button type="button" class="chip chip-mini" data-pending-confirm>Confirm</button> <button type="button" class="chip chip-mini" data-pending-cancel>Cancel</button>`;
+  holder.querySelector("[data-pending-rate]")?.focus();
+}
+
+async function bumpPendingAt(rate, button) {
   if (!pendingRecord) return;
   const mod = await import("./inscribe.js?v=12");
   const record = pendingRecord;
@@ -3508,8 +3523,6 @@ async function bumpPending(button) {
   button.disabled = true;
   button.textContent = "Bumping…";
   try {
-    const oldRate = Number(record.revealFee) / Math.max(1, Number(record.revealVsize)) || Number(nextFeeRate) || 1;
-    const rate = Math.max(1, Math.round(Math.max(oldRate * 2, Number(feeRates.fast) || 1, 1) * 10) / 10);
     if (pendingCommitConfirmed) {
       const reveal = await mod.bumpReveal(record, record.commitTxid, rate);
       await mod.broadcast(reveal.hex, net);
@@ -3574,12 +3587,24 @@ async function rebroadcastPending(button) {
 inscribeDialogBody.addEventListener("click", async (event) => {
   const bump = event.target.closest("[data-pending-bump]");
   if (bump) {
-    await bumpPending(bump);
+    showBumpEditor(bump);
+    return;
+  }
+  const confirm = event.target.closest("[data-pending-confirm]");
+  if (confirm) {
+    const input = confirm.closest("li")?.querySelector("[data-pending-rate]");
+    const rate = Math.max(1, Math.min(10000, Number(input?.value) || bumpProposal()));
+    await bumpPendingAt(rate, confirm);
+    return;
+  }
+  if (event.target.closest("[data-pending-cancel]")) {
+    renderHistory();
     return;
   }
   const rebroadcast = event.target.closest("[data-pending-rebroadcast]");
   if (rebroadcast) await rebroadcastPending(rebroadcast);
 });
+
 
 renderHistory();
 
