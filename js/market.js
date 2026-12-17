@@ -1019,13 +1019,12 @@ function walletEntry(height, addresses) {
   }
 
   let bitmapSlot;
+  if (!bitmapSvgCache.has(height)) scheduleBitmap(height);
+  const bitmapPicture = bitmapSvgCache.has(height) ? dataImage(bitmapSvgCache.get(height), `${height}.bitmap.svg`) : bitmapGlyph(height);
   if (holdsBitmap) {
-    const picture = bitmapSvgCache.has(height) ? dataImage(bitmapSvgCache.get(height), `${height}.bitmap.svg`) : bitmapGlyph(height);
-    bitmapSlot = `<div class="wb-slot wb-bitmap held" data-bitmap-height="${height}" tabindex="0" role="button">${picture}<span class="wb-label">${height}.bitmap</span></div>`;
+    bitmapSlot = `<div class="wb-slot wb-bitmap held" data-bitmap-height="${height}" tabindex="0" role="button">${bitmapPicture}<span class="wb-label">${height}.bitmap</span></div>`;
   } else {
-    if (!bitmapSvgCache.has(height)) scheduleBitmap(height);
-    const picture = bitmapSvgCache.has(height) ? dataImage(bitmapSvgCache.get(height), `${height}.bitmap.svg`) : bitmapGlyph(height);
-    bitmapSlot = `<div class="wb-slot wb-bitmap elsewhere">${picture}<span class="wb-label">${height}.bitmap</span></div>`;
+    bitmapSlot = `<div class="wb-slot wb-bitmap elsewhere">${bitmapPicture}<span class="wb-label">${height}.bitmap</span></div>`;
   }
 
   const pair = sameOwner
@@ -1190,6 +1189,7 @@ async function loadYourBitmaps() {
   }
   yourBitmaps = found;
   yourBitmapsLoading = false;
+  for (const height of found.keys()) scheduleBitmap(height);
   renderWallet();
 }
 
