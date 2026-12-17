@@ -1900,6 +1900,7 @@ function adjustSpecialCounts(context, data) {
 }
 
 let specialTab = "numbers";
+let specialInfoOpen = false;
 
 function numericGridHtml(active) {
   const cards = SPECIAL_FILTERS.map((f) => {
@@ -1922,11 +1923,13 @@ function shapeGridHtml(active) {
       const matches = shapeMatches(f);
       const sample = matches[0] ? shapeOf(matches[0].block.id) : null;
       const icon = shapeIcon(sample ? sample.grid : CANONICAL_SHAPES[f.key]);
+      const example = matches.length === 0 ? `<span class="special-example">example</span>` : "";
       return `<button type="button" class="special-card shape-card${on ? " on" : ""}" data-special="${key}">
         <span class="shape-icon">${icon}</span>
         <span class="special-name">${f.label}</span>
         <span class="special-count">${matches.length}</span>
         <span class="special-eg">${f.hint}</span>
+        ${example}
       </button>`;
     }).join("");
     return `<div class="special-group"><h4 class="special-group-title">${group}</h4><div class="special-grid">${cards}</div></div>`;
@@ -1955,6 +1958,15 @@ function specialDialogHtml(context) {
     <div class="special-tabs" role="tablist" aria-label="Special filters">
       <button type="button" class="chip${specialTab === "numbers" ? " on" : ""}" data-special-tab="numbers" role="tab" aria-selected="${specialTab === "numbers" ? "true" : "false"}">Numbers</button>
       <button type="button" class="chip${specialTab === "shapes" ? " on" : ""}" data-special-tab="shapes" role="tab" aria-selected="${specialTab === "shapes" ? "true" : "false"}">Shapes</button>
+      ${showShapes ? `<button type="button" class="chip special-info-toggle" id="special-info-toggle" aria-expanded="${specialInfoOpen ? "true" : "false"}" aria-label="About shapes">i</button>` : ""}
+    </div>` : "";
+  const info = showShapes ? `
+    <div class="special-info" id="special-info"${specialInfoOpen ? "" : " hidden"}>
+      <p><strong>Reading shapes</strong></p>
+      <p>Each card is a way to read a seal's picture. The number is how many inscribed seals match.</p>
+      <p>When no seal matches yet, the icon is an example of that shape — a future block could produce it.</p>
+      <p>Shapes index seals by rarity: rarer shapes have fewer matches.</p>
+      <p class="special-info-legend"><span class="special-info-dot real"></span> real seal <span class="special-info-dot example"></span> example</p>
     </div>` : "";
   const grid = showShapes ? shapeGridHtml(active) : numericGridHtml(active);
   const preview = showShapes ? shapePreviewHtml() : (specialPreviewKey
@@ -1967,6 +1979,7 @@ function specialDialogHtml(context) {
     <h3 id="special-dialog-title">Special filters</h3>
     <p class="facts">${showShapes ? "Show only the seals whose picture has a given shape." : "Show only the seals whose block height matches a pattern."}</p>
     ${tabs}
+    ${info}
     ${grid}
     ${preview}
     <div class="inscribe-actions">
@@ -2014,6 +2027,7 @@ function applySpecial(key) {
 function openSpecialDialog(context) {
   specialContext = context;
   specialPreviewKey = null;
+  specialInfoOpen = false;
   specialTab = context !== "free" && special.startsWith("shape:") ? "shapes" : "numbers";
   renderSpecialDialog(context);
   if (!specialDialog.open) specialDialog.showModal();
@@ -2021,6 +2035,14 @@ function openSpecialDialog(context) {
 }
 
 specialDialogBody?.addEventListener("click", (event) => {
+  if (event.target.closest("#special-info-toggle")) {
+    specialInfoOpen = !specialInfoOpen;
+    const info = specialDialogBody.querySelector("#special-info");
+    const toggle = specialDialogBody.querySelector("#special-info-toggle");
+    if (info) info.hidden = !specialInfoOpen;
+    if (toggle) toggle.setAttribute("aria-expanded", specialInfoOpen ? "true" : "false");
+    return;
+  }
   const tab = event.target.closest("[data-special-tab]");
   if (tab) {
     specialTab = tab.dataset.specialTab;
