@@ -3380,6 +3380,22 @@ inscribeDialogBody.addEventListener("click", async (event) => {
 // --- Unfinished inscriptions: rebroadcast saved raw transactions ---
 
 
+async function inscribeTxInfo(network, txid) {
+  if (!txid) return null;
+  const base = network === "testnet3" ? "https://mempool.space/testnet"
+    : network === "testnet4" ? "https://mempool.space/testnet4"
+    : network === "signet" ? "https://mempool.space/signet"
+    : "https://mempool.space";
+  try {
+    const res = await fetch(`${base}/api/tx/${encodeURIComponent(txid)}`, { signal: AbortSignal.timeout(15000) });
+    if (!res.ok) return null;
+    const tx = await res.json();
+    return { fee: Number(tx.fee) || 0, vsize: Math.max(1, Math.floor((Number(tx.weight) || 0) / 4)) };
+  } catch {
+    return null;
+  }
+}
+
 async function inscribeTxStatus(network, txid) {
   if (!txid) return { confirmed: false };
   const base = network === "testnet3" ? "https://mempool.space/testnet"
@@ -3445,6 +3461,8 @@ function historyMiniHtml(list, limit = 6, walletId = "", address = "", pending =
 
 let pendingRecord = null;
 let pendingCommitConfirmed = false;
+let pendingCommitFee = 0;
+let pendingCommitVsize = 0;
 
 async function renderHistory() {
   const mod = await import("./inscribe.js?v=12");
@@ -3487,6 +3505,11 @@ async function renderHistory() {
         pending = null;
       } else {
         commitConfirmed = Boolean(commitStatus.confirmed);
+        if (!commitConfirmed) {
+          const info = await inscribeTxInfo(net, pending.commitTxid);
+          pendingCommitFee = info ? info.fee : 0;
+          pendingCommitVsize = info ? info.vsize : 0;
+        }
       }
     }
   } catch {
@@ -3506,8 +3529,13 @@ function bumpOldRate() {
 }
 
 function bumpMinRate() {
-  // An RBF replacement must pay a higher absolute fee (and ~1 sat/vB more).
-  return Math.max(1, Math.round((bumpOldRate() + 1) * 10) / 10);
+  if (!pendingRecord) return 1;
+  if (pendingCommitConfirmed) {
+    return Math.max(1, Math.round((bumpOldRate() + 1) * 10) / 10);
+  }
+  const vsize = pendingCommitVsize || 165;
+  const sumFees = pendingCommitFee + Number(pendingRecord.revealFee || 0);
+  return Math.max(1, Math.ceil((sumFees / vsize + 1) * 10) / 10);
 }
 
 function bumpProposal() {
