@@ -23,7 +23,7 @@
   <meta name="twitter:title" content=".seal">
   <meta name="twitter:description" content="Only the first inscription is the seal.">
   <meta name="twitter:image" content="https://sealprotocol.art/og.png">
-  <link rel="stylesheet" href="/css/app.css?v=128">
+  <link rel="stylesheet" href="/css/app.css?v=129">
 </head>
 <body>
   <header class="top">
@@ -148,11 +148,9 @@
                 <span class="menu-sep" role="separator"></span>
                 <button type="button" class="chip" role="menuitemradio" data-filter="oldest" aria-checked="false">Oldest first</button>
                 <button type="button" class="chip" role="menuitemradio" data-filter="height" aria-checked="false">By height</button>
-                <span class="menu-sep" role="separator"></span>
-                <span class="menu-head">Special</span>
-                <div id="recent-special"></div>
               </div>
             </div>
+            <button type="button" class="chip" id="recent-special-open">Special</button>
           </div>
         </div>
         <div class="view-switch" role="group" aria-label="View">
@@ -185,15 +183,7 @@
           <button type="button" class="chip" data-free-era="2" aria-pressed="false">2 circles</button>
           <button type="button" class="chip" data-free-era="1" aria-pressed="false">1 circle</button>
         </div>
-        <div class="recent" id="free-special">
-          <button type="button" class="chip recent-toggle" id="free-special-toggle" aria-haspopup="true" aria-expanded="false" aria-pressed="false">Special <span class="caret" aria-hidden="true">▾</span></button>
-          <div class="recent-menu" id="free-special-menu" role="menu" hidden>
-            <button type="button" class="chip" role="menuitemradio" data-free-special="all" aria-checked="true">None</button>
-            <span class="menu-sep" role="separator"></span>
-            <span class="menu-head">Special</span>
-            <div id="free-special-items"></div>
-          </div>
-        </div>
+        <button type="button" class="chip" id="free-special-open">Special</button>
       </div>
       <p class="result" id="free-note" role="status"></p>
       <div id="free-summary" class="free-summary" hidden></div>
@@ -299,6 +289,13 @@
     <div id="support-dialog-body"></div>
   </dialog>
 
-  <script type="module" src="/js/app.js?v=261"></script>
+  <dialog id="special-dialog" class="seal-dialog special-dialog" aria-labelledby="special-dialog-title">
+    <div class="seal-dialog-bar">
+      <button type="button" class="chip" id="special-dialog-close">Close</button>
+    </div>
+    <div id="special-dialog-body"></div>
+  </dialog>
+
+  <script type="module" src="/js/app.js?v=262"></script>
 </body>
 </html>

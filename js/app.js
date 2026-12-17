@@ -660,18 +660,18 @@ const PERFECT_NUMBERS = new Set([6, 28, 496, 8128]);
 const CONSTANT_HEIGHTS = new Set([112358, 141421, 161803, 173205, 223606, 271828, 628318]);
 const CURIOSITY_HEIGHTS = new Set([42, 2020, 2024, 2048, 980465]);
 const SPECIAL_FILTERS = [
-  { key: "repdigit", label: "Repdigit", test: (n) => /^(\d)\1+$/.test(String(n)) },
-  { key: "palindrome", label: "Palindrome", test: (n) => { const s = String(n); return s.length > 1 && s === s.split("").reverse().join(""); } },
-  { key: "sequence", label: "Sequence", test: isSequence },
-  { key: "pattern", label: "Pattern", test: isPattern },
-  { key: "round", label: "Round", test: (n) => n > 0 && n % 10000 === 0 },
-  { key: "square", label: "Square", test: isSquare },
-  { key: "power2", label: "Power of 2", test: (n) => n > 1 && isPowerOf(n, 2) },
-  { key: "fibonacci", label: "Fibonacci", test: isFibonacci },
-  { key: "prime", label: "Prime", test: isPrime },
-  { key: "perfect", label: "Perfect number", test: (n) => PERFECT_NUMBERS.has(n) },
-  { key: "constant", label: "Constant", test: (n) => CONSTANT_HEIGHTS.has(n) },
-  { key: "curiosity", label: "Curiosity", test: (n) => CURIOSITY_HEIGHTS.has(n) },
+  { key: "repdigit", label: "Repdigit", example: "555, 9999", test: (n) => /^(\d)\1+$/.test(String(n)) },
+  { key: "palindrome", label: "Palindrome", example: "123321, 100001", test: (n) => { const s = String(n); return s.length > 1 && s === s.split("").reverse().join(""); } },
+  { key: "sequence", label: "Sequence", example: "123, 987, 78901", test: isSequence },
+  { key: "pattern", label: "Pattern", example: "101010, 123123", test: isPattern },
+  { key: "round", label: "Round", example: "800000, 810000", test: (n) => n > 0 && n % 10000 === 0 },
+  { key: "square", label: "Square", example: "250000, 640000", test: isSquare },
+  { key: "power2", label: "Power of 2", example: "524288", test: (n) => n > 1 && isPowerOf(n, 2) },
+  { key: "fibonacci", label: "Fibonacci", example: "832040", test: isFibonacci },
+  { key: "prime", label: "Prime", example: "7919, 104729", test: isPrime },
+  { key: "perfect", label: "Perfect number", example: "8128", test: (n) => PERFECT_NUMBERS.has(n) },
+  { key: "constant", label: "Constant", example: "112358, 271828", test: (n) => CONSTANT_HEIGHTS.has(n) },
+  { key: "curiosity", label: "Curiosity", example: "42, 980465", test: (n) => CURIOSITY_HEIGHTS.has(n) },
 ];
 const SPECIAL_BY_KEY = new Map(SPECIAL_FILTERS.map((f) => [f.key, f]));
 function specialTest(key, height) {
@@ -1510,40 +1510,72 @@ freeCircles?.addEventListener("click", (event) => {
   renderFree();
 });
 
-const freeSpecialToggle = document.querySelector("#free-special-toggle");
-const freeSpecialMenu = document.querySelector("#free-special-menu");
+const freeSpecialOpen = document.querySelector("#free-special-open");
 
-function paintFreeSpecial() {
+function paintFreeSpecialButton() {
+  if (!freeSpecialOpen) return;
   const on = freeSpecial !== "all";
-  if (freeSpecialToggle) {
-    freeSpecialToggle.classList.toggle("on", on);
-    freeSpecialToggle.setAttribute("aria-pressed", on ? "true" : "false");
-    freeSpecialToggle.innerHTML = `${on ? specialLabel(freeSpecial) : "Special"} <span class="caret" aria-hidden="true">▾</span>`;
-  }
-  for (const item of freeSpecialMenu?.querySelectorAll("[data-free-special]") || []) {
-    const checked = item.dataset.freeSpecial === freeSpecial;
-    item.classList.toggle("on", checked);
-    item.setAttribute("aria-checked", checked ? "true" : "false");
-  }
+  freeSpecialOpen.classList.toggle("on", on);
+  freeSpecialOpen.textContent = on ? `Special: ${specialLabel(freeSpecial)}` : "Special";
 }
 
-function setFreeSpecialMenu(open) {
-  if (!freeSpecialMenu) return;
-  freeSpecialMenu.hidden = !open;
-  freeSpecialToggle.setAttribute("aria-expanded", open ? "true" : "false");
-  if (open) placeMenu(freeSpecialToggle, freeSpecialMenu);
+freeSpecialOpen?.addEventListener("click", () => openSpecialDialog("free"));
+
+// Special filters modal: a clean grid of predicate filters for both lists.
+const specialDialog = document.querySelector("#special-dialog");
+const specialDialogBody = document.querySelector("#special-dialog-body");
+let specialContext = "made";
+
+function specialDialogHtml(context) {
+  const heights = context === "free" ? freeRecentHeights(25) : made.map((item) => item.height);
+  const active = context === "free" ? freeSpecial : (filter.startsWith("special:") ? filter.slice(8) : "all");
+  const cards = SPECIAL_FILTERS.map((f) => {
+    const count = heights.reduce((n, h) => n + (f.test(Number(h)) ? 1 : 0), 0);
+    const on = active === f.key;
+    return `<button type="button" class="special-card${on ? " on" : ""}" data-special="${f.key}">
+      <span class="special-name">${f.label}</span>
+      <span class="special-count">${count}</span>
+      <span class="special-eg">${f.example || ""}</span>
+    </button>`;
+  }).join("");
+  return `
+    <h3 id="special-dialog-title">Special filters</h3>
+    <p class="facts">Show only the seals whose block height matches a pattern.</p>
+    <div class="special-grid">${cards}</div>
+    <div class="inscribe-actions">
+      <button type="button" class="chip" data-special="all">Clear</button>
+    </div>
+  `;
 }
 
-freeSpecialToggle?.addEventListener("click", () => setFreeSpecialMenu(freeSpecialMenu.hidden));
-freeSpecialMenu?.addEventListener("click", (event) => {
-  const button = event.target.closest("[data-free-special]");
-  if (!button) return;
-  freeSpecial = button.dataset.freeSpecial;
-  freePage = 1;
-  paintFreeSpecial();
-  setFreeSpecialMenu(false);
-  renderFree();
+function openSpecialDialog(context) {
+  specialContext = context;
+  specialDialogBody.innerHTML = specialDialogHtml(context);
+  if (!specialDialog.open) specialDialog.showModal();
+  document.querySelector("#special-dialog-close").focus();
+}
+
+specialDialogBody?.addEventListener("click", (event) => {
+  const card = event.target.closest("[data-special]");
+  if (!card) return;
+  const key = card.dataset.special;
+  if (specialContext === "free") {
+    freeSpecial = key;
+    freePage = 1;
+    paintFreeSpecialButton();
+    renderFree();
+  } else {
+    filter = key === "all" ? "all" : `special:${key}`;
+    page = 1;
+    paintFilter();
+    renderMade();
+  }
+  specialDialog.close();
 });
+
+document.querySelector("#special-dialog-close")?.addEventListener("click", () => specialDialog.close());
+specialDialog?.addEventListener("click", (event) => { if (event.target === specialDialog) specialDialog.close(); });
+document.querySelector("#recent-special-open")?.addEventListener("click", () => openSpecialDialog("made"));
 
 freePrev?.addEventListener("click", () => {
   if (freePage <= 1) return;
