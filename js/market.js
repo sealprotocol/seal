@@ -350,17 +350,32 @@ const TX_FILTERS = [
   { key: "trio", label: "Trio", hint: "3 transactions", test: (n) => n === 3 },
   { key: "quartet", label: "Quartet", hint: "4 transactions", test: (n) => n === 4 },
   { key: "quintet", label: "Quintet", hint: "5 transactions", test: (n) => n === 5 },
-  { key: "crowd", label: "Crowd", hint: "6 or more", test: (n) => n >= 6 },
+  { key: "swarm", label: "Swarm", hint: "6 or more", test: (n) => n >= 6 },
 ];
 
 const FORM_FILTERS = [
-  { key: "grid", label: "Grid", hint: "many small squares", test: (l) => l.slots >= 20 && l.max <= 2 },
+  { key: "mesh", label: "Mesh", hint: "many small squares", test: (l) => l.slots >= 20 && l.max <= 2 },
   { key: "mosaic", label: "Mosaic", hint: "mixed sizes", test: (l) => l.max - l.min >= 3 },
-  { key: "tower", label: "Tower", hint: "taller than wide", test: (l) => l.height > l.width * 1.2 },
-  { key: "wide", label: "Wide", hint: "wider than tall", test: (l) => l.width > l.height * 1.2 },
-  { key: "sparse", label: "Sparse", hint: "few squares", test: (l) => l.slots <= 5 },
-  { key: "dense", label: "Dense", hint: "many squares", test: (l) => l.slots >= 20 },
+  { key: "spire", label: "Spire", hint: "taller than wide", test: (l) => l.height > l.width * 1.2 },
+  { key: "banner", label: "Banner", hint: "wider than tall", test: (l) => l.width > l.height * 1.2 },
+  { key: "scatter", label: "Scatter", hint: "few squares", test: (l) => l.slots <= 5 },
+  { key: "packed", label: "Packed", hint: "many squares", test: (l) => l.slots >= 20 },
 ];
+
+const BITMAP_ICONS = {
+  solo: [1],
+  duo: [1, 1],
+  trio: [1, 1, 1],
+  quartet: [1, 1, 1, 1],
+  quintet: [1, 1, 1, 1, 1],
+  swarm: Array(20).fill(1),
+  mesh: Array(30).fill(1),
+  mosaic: [1, 10, 100, 1000, 10000, 100000],
+  spire: [100000, 100000, 100000, 100000, 100000, 100000],
+  banner: [100000, 100000, 100000],
+  scatter: [1, 1, 1],
+  packed: Array(50).fill(1),
+};
 
 function marketSpecialLabel() {
   if (marketSpecial === "all") return "Special";
@@ -399,16 +414,19 @@ function marketBitmapGridHtml(items, tab) {
   const cards = filters.map((f) => {
     const key = `${prefix}${f.key}`;
     const on = marketSpecial === key;
-    const count = items.filter((item) => {
+    const matches = items.filter((item) => {
       if (tab === "form") {
         const layout = bitmapLayout(item.values);
         return layout && f.test(layout);
       }
       return f.test(item.values.length);
-    }).length;
+    });
+    const sample = matches[0] || null;
+    const icon = `<span class="bitmap-icon">${bitmapSvg(sample ? sample.values : BITMAP_ICONS[f.key])}</span>`;
     return `<button type="button" class="special-card${on ? " on" : ""}" data-market-special="${key}">
+      ${icon}
       <span class="special-name">${f.label}</span>
-      <span class="special-count">${count}</span>
+      <span class="special-count">${matches.length}</span>
       <span class="special-eg">${f.hint}</span>
     </button>`;
   }).join("");

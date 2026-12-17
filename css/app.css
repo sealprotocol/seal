@@ -1947,6 +1947,18 @@ body.has-tray { padding-bottom: 72px; }
 .shape-card { align-items: flex-start; }
 .shape-icon { display: block; line-height: 0; margin-bottom: 2px; }
 .shape-svg { display: block; border-radius: 4px; border: 1px solid var(--line); }
+.bitmap-icon {
+  display: block;
+  width: 34px;
+  height: 34px;
+  line-height: 0;
+  margin-bottom: 2px;
+}
+.bitmap-icon svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
 .shape-bg { fill: var(--panel); }
 .shape-cells { fill: var(--orange); }
 .shape-reading {
