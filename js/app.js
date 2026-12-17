@@ -19,9 +19,9 @@ const INSCRIBE_NET = (() => {
     return "mainnet";
   }
 })();
-// Protocol fee, mainnet only: 100 sats per seal, paid in the commit (visible to
-// the wallet). Testnets keep it at zero.
-const SEAL_FEE_PER_SEAL = 100;
+// Protocol fee, mainnet only: paid in the commit (visible to the wallet).
+// Off for now (0) — the mechanism is ready; see AGENTS.md "Protocol fee".
+const SEAL_FEE_PER_SEAL = 0;
 const SEAL_FEE_ADDRESS = "bc1pd7tqhjsuja3xqqaz49ldx9345smj209dzm9sc8wkweje7wty2vjqmuzqs0";
 const BLOCKSTREAM = "https://blockstream.info/api";
 
@@ -3148,7 +3148,7 @@ function inscribeDialogHtml(heights) {
       <label class="chip${inscribeFeeMode === "custom" ? " on" : ""}"><input type="number" id="fee-custom" min="1" max="10000" step="1" value="${customValue}" data-fee-custom> <span>sat/vB</span></label>
     </div>`;
   })() : "";
-  const feeNote = connected && INSCRIBE_NET === "mainnet" && SEAL_FEE_ADDRESS && ordered.length
+  const feeNote = connected && INSCRIBE_NET === "mainnet" && SEAL_FEE_ADDRESS && SEAL_FEE_PER_SEAL > 0 && ordered.length
     ? `<p class="facts">Protocol fee: ${SEAL_FEE_PER_SEAL} sats per seal · ${ordered.length * SEAL_FEE_PER_SEAL} sats total.</p>`
     : "";
   const heading = ordered.length
