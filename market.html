@@ -75,6 +75,39 @@
     <div id="market-special-body"></div>
   </dialog>
 
-  <script type="module" src="/js/market.js?v=24"></script>
+  <dialog id="wallet-dialog" class="wallet-drawer" aria-labelledby="your-title">
+    <div class="wallet-drawer-bar">
+      <button type="button" class="chip" id="wallet-drawer-copy">Copy address</button>
+      <button type="button" class="chip" id="wallet-drawer-close">Close</button>
+    </div>
+    <div class="wallet-drawer-body">
+      <section aria-labelledby="your-title" id="your-section" hidden>
+        <div class="section-head">
+          <h2 id="your-title">Your wallet</h2>
+          <p id="your-copy"></p>
+        </div>
+        <div class="your-tools">
+          <div class="filters" id="your-filters" role="group" aria-label="Filter your wallet">
+            <button type="button" class="chip on" data-your-filter="all" aria-pressed="true">All</button>
+            <button type="button" class="chip" data-your-filter="pairs" aria-pressed="false">Pairs</button>
+            <button type="button" class="chip" data-your-filter="bitmaps" aria-pressed="false">Bitmap only</button>
+            <button type="button" class="chip" data-your-filter="seals" aria-pressed="false">Seal only</button>
+          </div>
+        </div>
+        <p class="result" id="your-status" role="status"></p>
+        <div class="gallery wallet-gallery" id="your-wallet"></div>
+        <nav class="pages" id="your-pages" aria-label="Your wallet pages" hidden></nav>
+      </section>
+    </div>
+  </dialog>
+
+  <dialog id="list-dialog" class="seal-dialog" aria-labelledby="list-dialog-title">
+    <div class="seal-dialog-bar">
+      <button type="button" class="chip" id="list-dialog-close">Close</button>
+    </div>
+    <div id="list-dialog-body"></div>
+  </dialog>
+
+  <script type="module" src="/js/market.js?v=25"></script>
 </body>
 </html>

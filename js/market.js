@@ -4,8 +4,8 @@
 
 import { bitmapSvg, bitmapLayout, logTxSize } from "./bitmap.js?v=7";
 import { glyphSvg } from "./glyph.js?v=11";
-import { allWallets, availableWallets, clearConnection, connectWallet, isMobileDevice, loadConnection, saveConnection } from "./wallet.js?v=18";
-import { listingKind, loadListings, loadBtcPrice, usdForSats } from "./market-lib.js?v=5";
+import { allWallets, availableWallets, clearConnection, connectWallet, isMobileDevice, loadConnection, saveConnection, signMessage } from "./wallet.js?v=18";
+import { listingKind, loadListings, loadBtcPrice, usdForSats, postJson, listMessage, cancelMessage } from "./market-lib.js?v=5";
 import { SPECIAL_FILTERS, SHAPE_FILTERS, SHAPE_BY_KEY, CANONICAL_SHAPES, shapeOf, shapeMatches, shapeIcon, specialLabel, rings } from "./filters.js?v=1";
 
 const marketMade = document.querySelector("#market-made");
@@ -17,12 +17,28 @@ const walletMenu = document.querySelector("#wallet-menu");
 const walletAddress = document.querySelector("#wallet-address");
 const walletDisconnect = document.querySelector("#wallet-disconnect");
 const walletNote = document.querySelector("#wallet-note");
+const walletDialog = document.querySelector("#wallet-dialog");
+const walletDrawerClose = document.querySelector("#wallet-drawer-close");
+const walletDrawerCopy = document.querySelector("#wallet-drawer-copy");
+const yourSection = document.querySelector("#your-section");
+const yourWallet = document.querySelector("#your-wallet");
+const yourStatus = document.querySelector("#your-status");
+const yourPages = document.querySelector("#your-pages");
+const yourCopy = document.querySelector("#your-copy");
+const yourFilters = document.querySelector("#your-filters");
 
 let seals = [];
 let listings = [];
 let connected = null;
 let copyTimer = 0;
 let btcPrice = 0; // live USD price of one bitcoin, for the $ readout
+let yourBitmaps = new Map(); // height -> { id, number, confirmed, address }
+let yourBitmapsLoading = false;
+let yourBitmapsError = "";
+let yourFilter = "all";
+let yourPage = 1;
+const YOUR_PAGE_SIZE = 10;
+const YOUR_FILTER_LABELS = { all: "All", pairs: "Pairs", bitmaps: "Bitmap only", seals: "Seal only" };
 
 function escapeText(value) {
   return String(value).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/"/g, "&quot;");
@@ -103,6 +119,7 @@ function scheduleBitmap(height) {
     if (bitmapSvgCache.has(height)) {
       renderSale();
       if (marketSpecialDialog?.open) renderMarketSpecial();
+      if (connected) renderWallet();
     }
   }, () => bitmapPending.delete(height));
 }
@@ -675,7 +692,7 @@ function clearWalletNote() {
   walletNote.textContent = "";
 }
 
-function paintWallet() {
+function paintWallet(scroll = true) {
   clearWalletNote();
   if (!connected) {
     walletConnect.hidden = false;
@@ -684,12 +701,18 @@ function paintWallet() {
     walletAddress.hidden = true;
     walletAddress.textContent = "";
     walletDisconnect.hidden = true;
+    yourSection.hidden = true;
+    if (walletDialog.open) walletDialog.close();
+    yourBitmaps = new Map();
     return;
   }
   walletConnect.hidden = true;
   walletAddress.hidden = false;
   walletDisconnect.hidden = false;
-  walletAddress.textContent = `${connected.name} · ${shortAddress(connected.accounts[0] || "")}`;
+  yourSection.hidden = false;
+  renderWallet();
+  loadYourBitmaps();
+  if (scroll) openWalletDrawer();
 }
 
 function renderWalletMobile() {
@@ -805,24 +828,12 @@ walletDisconnect.addEventListener("click", () => {
   connected = null;
   clearConnection();
   setWalletMenu(false);
+  if (walletDialog.open) walletDialog.close();
   paintWallet();
 });
 
-walletAddress.addEventListener("click", async () => {
-  if (!connected) return;
-  const full = connected.accounts[0] || "";
-  if (!full) return;
-  try {
-    await navigator.clipboard.writeText(full);
-  } catch {
-    return;
-  }
-  const before = walletAddress.textContent;
-  walletAddress.textContent = "Copied ✓";
-  clearTimeout(copyTimer);
-  copyTimer = setTimeout(() => {
-    walletAddress.textContent = before;
-  }, 1500);
+walletAddress.addEventListener("click", () => {
+  openWalletDrawer();
 });
 
 let walletMenuRaf = 0;
@@ -838,6 +849,505 @@ function repositionWalletMenu() {
 window.addEventListener("resize", repositionWalletMenu);
 window.addEventListener("scroll", repositionWalletMenu, true);
 
+// --- Wallet drawer: the connected wallet's seals and bitmaps, with List ---
+
+function btcLabel(value) {
+  const n = Number(value);
+  if (!Number.isFinite(n) || n <= 0) return "";
+  const text = (n / 1e8).toFixed(5).replace(/\.?0+$/, "");
+  return `${text} BTC`;
+}
+
+function listingFor(kind, height) {
+  return activeListings().find((entry) => listingKind(entry) === kind && Number(entry.height) === Number(height)) || null;
+}
+
+function openWalletDrawer() {
+  if (!connected) return;
+  if (!walletDialog.open) walletDialog.showModal();
+}
+
+function scrollWalletDrawerTop() {
+  const body = walletDialog.querySelector(".wallet-drawer-body");
+  if (body) body.scrollTop = 0;
+}
+
+function updateYourFilters(allCount, pairs, bitmapOnly, sealOnly) {
+  if (!yourFilters) return;
+  const counts = { all: allCount, pairs, bitmaps: bitmapOnly, seals: sealOnly };
+  for (const button of yourFilters.querySelectorAll("[data-your-filter]")) {
+    const kind = button.dataset.yourFilter;
+    button.textContent = `${YOUR_FILTER_LABELS[kind] || kind} (${counts[kind] || 0})`;
+    const on = kind === yourFilter;
+    button.classList.toggle("on", on);
+    button.setAttribute("aria-pressed", on ? "true" : "false");
+  }
+}
+
+function yourPagerHtml(pages) {
+  const prev = `<button type="button" class="chip" data-your-page="prev"${yourPage <= 1 ? " disabled" : ""}>Prev</button>`;
+  const next = `<button type="button" class="chip" data-your-page="next"${yourPage >= pages ? " disabled" : ""}>Next</button>`;
+  const count = `<span class="your-count">${yourPage} / ${pages}</span>`;
+  return `${prev}${count}${next}`;
+}
+
+function walletEntry(height, addresses) {
+  const seal = sealByHeight(height);
+  const holdsSeal = Boolean(seal && addresses.has(seal.address));
+  const holdsBitmap = yourBitmaps.has(height);
+  const sealListing = listingFor("seal", height);
+  const bitmapListing = listingFor("bitmap", height);
+
+  let sealSlot;
+  if (seal) {
+    const block = storedBlock(seal);
+    const glyph = block ? glyphImage(block) : "";
+    sealSlot = `<div class="wb-slot wb-seal ${holdsSeal ? "held" : "elsewhere"}">${glyph}<span class="wb-label">${holdsSeal ? `${height}.seal` : "held elsewhere"}</span></div>`;
+  } else {
+    sealSlot = `<div class="wb-slot wb-seal none"><span class="wb-empty">no seal</span><span class="wb-label">not inscribed</span></div>`;
+  }
+
+  let bitmapSlot;
+  if (holdsBitmap) {
+    const picture = bitmapSvgCache.has(height) ? dataImage(bitmapSvgCache.get(height), `${height}.bitmap.svg`) : bitmapGlyph(height);
+    bitmapSlot = `<div class="wb-slot wb-bitmap held">${picture}<span class="wb-label">${height}.bitmap</span></div>`;
+  } else {
+    if (!bitmapSvgCache.has(height)) scheduleBitmap(height);
+    const picture = bitmapSvgCache.has(height) ? dataImage(bitmapSvgCache.get(height), `${height}.bitmap.svg`) : bitmapGlyph(height);
+    bitmapSlot = `<div class="wb-slot wb-bitmap elsewhere">${picture}<span class="wb-label">${height}.bitmap</span></div>`;
+  }
+
+  let sealAction = "";
+  if (holdsSeal) {
+    const cls = sealListing ? "list-link listed" : "list-link";
+    const label = sealListing ? btcLabel(sealListing.price) : "List";
+    sealAction = `<button type="button" class="${cls}" data-list-seal="${height}">${label}</button>`;
+  }
+  let bitmapAction = "";
+  if (holdsBitmap) {
+    const cls = bitmapListing ? "list-link listed" : "list-link";
+    const label = bitmapListing ? btcLabel(bitmapListing.price) : "List";
+    bitmapAction = `<button type="button" class="${cls}" data-list-bitmap="${height}">${label}</button>`;
+  }
+
+  return `<article class="wallet-block" data-height="${height}">
+    <div class="wb-head"><span class="wb-height">Block ${Number(height).toLocaleString("en-US", { useGrouping: false })}</span></div>
+    <div class="wb-pair">
+      <div class="wb-col">${sealSlot}${sealAction ? `<div class="wb-actions">${sealAction}</div>` : ""}</div>
+      <div class="wb-col">${bitmapSlot}${bitmapAction ? `<div class="wb-actions">${bitmapAction}</div>` : ""}</div>
+    </div>
+  </article>`;
+}
+
+function renderWallet() {
+  if (!connected) return;
+  const addresses = new Set(connected.accounts);
+  const heights = new Set();
+  for (const seal of seals) {
+    if (addresses.has(seal.address)) heights.add(Number(seal.height));
+  }
+  for (const height of yourBitmaps.keys()) heights.add(height);
+  const all = [...heights].sort((a, b) => a - b);
+  const states = all.map((height) => {
+    const seal = sealByHeight(height);
+    const holdsSeal = Boolean(seal && addresses.has(seal.address));
+    const holdsBitmap = yourBitmaps.has(height);
+    const bitmapAddress = yourBitmaps.get(height)?.address || "";
+    const pair = Boolean(holdsSeal && holdsBitmap && seal?.address && seal.address === bitmapAddress);
+    return { height, holdsSeal, holdsBitmap, pair };
+  });
+  const pairs = states.filter((s) => s.pair).length;
+  const bitmapOnly = states.filter((s) => s.holdsBitmap && !s.holdsSeal).length;
+  const sealOnly = states.filter((s) => s.holdsSeal && !s.holdsBitmap).length;
+  updateYourFilters(all.length, pairs, bitmapOnly, sealOnly);
+  const list = states.filter((s) => {
+    if (yourFilter === "pairs") return s.pair;
+    if (yourFilter === "bitmaps") return s.holdsBitmap && !s.holdsSeal;
+    if (yourFilter === "seals") return s.holdsSeal && !s.holdsBitmap;
+    return true;
+  }).map((s) => s.height);
+  const sealCount = states.filter((s) => s.holdsSeal).length;
+  const bitmapCount = yourBitmaps.size;
+  const who = `${connected.name} · ${shortAddress(connected.accounts[0] || "")}`;
+  const parts = [];
+  if (sealCount) parts.push(`${sealCount} ${sealCount === 1 ? "seal" : "seals"}`);
+  if (bitmapCount) parts.push(`${bitmapCount} ${bitmapCount === 1 ? "bitmap" : "bitmaps"}`);
+  const held = parts.length ? parts.join(" · ") : "nothing yet";
+  walletAddress.textContent = `${who} · ${held}`;
+  yourCopy.innerHTML = `<span class="connected">Connected</span> ${escapeText(who)} — ${held}.`;
+  if (!all.length) {
+    yourStatus.className = "result";
+    yourStatus.textContent = yourBitmapsError ? `Could not read your bitmaps: ${yourBitmapsError}` : yourBitmapsLoading ? "Reading your bitmaps…" : "No seals or bitmaps in this wallet yet.";
+    yourWallet.innerHTML = "";
+    yourPages.hidden = true;
+    yourPages.innerHTML = "";
+    return;
+  }
+  if (!list.length) {
+    yourStatus.className = "result";
+    yourStatus.textContent = yourFilter === "pairs" ? "No complete pairs in this wallet." : yourFilter === "bitmaps" ? "No bitmaps without a seal." : yourFilter === "seals" ? "No seals without a bitmap." : "Nothing here.";
+    yourWallet.innerHTML = "";
+    yourPages.hidden = true;
+    yourPages.innerHTML = "";
+    return;
+  }
+  yourStatus.className = "result";
+  yourStatus.textContent = yourBitmapsError ? `Could not read your bitmaps: ${yourBitmapsError}` : yourBitmapsLoading ? "Reading the rest of your bitmaps…" : "";
+  const pages = Math.max(1, Math.ceil(list.length / YOUR_PAGE_SIZE));
+  yourPage = Math.min(Math.max(yourPage, 1), pages);
+  const start = (yourPage - 1) * YOUR_PAGE_SIZE;
+  const shown = list.slice(start, start + YOUR_PAGE_SIZE);
+  yourWallet.innerHTML = shown.map((height) => walletEntry(height, addresses)).join("");
+  if (pages > 1) {
+    yourPages.hidden = false;
+    yourPages.innerHTML = yourPagerHtml(pages);
+  } else {
+    yourPages.hidden = true;
+    yourPages.innerHTML = "";
+  }
+}
+
+// Bitmap loading (same as the home page): the wallet's first N.bitmap inscriptions.
+async function bitmapCandidates(address) {
+  const u = window.unisat;
+  if (connected?.id !== "unisat" || typeof u?.getInscriptions !== "function") return null;
+  const ids = [];
+  const seen = new Set();
+  let covered = false;
+  const PAGE = 100;
+  for (let cursor = 0; cursor < 10000; cursor += PAGE) {
+    let res;
+    try { res = await u.getInscriptions(cursor, PAGE); } catch { break; }
+    const list = res?.list || [];
+    const fresh = list.filter((item) => item?.inscriptionId && !seen.has(item.inscriptionId));
+    for (const item of fresh) seen.add(item.inscriptionId);
+    for (const item of fresh) {
+      if (item?.address && String(item.address).toLowerCase() === address.toLowerCase()) covered = true;
+      const type = String(item?.contentType || "");
+      const length = Number(item?.contentLength || 0);
+      if ((!type || type.startsWith("text/plain")) && length <= 16 && /^[0-9a-f]{64}i\d+$/.test(String(item?.inscriptionId || ""))) {
+        ids.push(String(item.inscriptionId));
+      }
+    }
+    if (list.length < PAGE || !fresh.length) break;
+  }
+  return covered ? ids : null;
+}
+
+async function ownedBitmaps(address) {
+  const ids = await bitmapCandidates(address);
+  if (ids) {
+    try {
+      const response = await fetch("/api/bitmaps/verify", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ address, ids }),
+        signal: AbortSignal.timeout(60000),
+      });
+      if (response.ok) {
+        const data = await response.json();
+        if (data.status === "ready") return Array.isArray(data.bitmaps) ? data.bitmaps : [];
+      }
+    } catch {
+      // Fall through to the server-side scan.
+    }
+  }
+  for (let attempt = 0; attempt < 90; attempt += 1) {
+    const response = await fetch(`/api/bitmaps?address=${encodeURIComponent(address)}`, { signal: AbortSignal.timeout(20000) });
+    if (!response.ok) throw new Error(`bitmaps ${response.status}`);
+    const data = await response.json();
+    if (data.status === "ready") return Array.isArray(data.bitmaps) ? data.bitmaps : [];
+    await new Promise((resolve) => setTimeout(resolve, 4000));
+  }
+  throw new Error("bitmaps timeout");
+}
+
+async function loadYourBitmaps() {
+  if (!connected) return;
+  const addresses = (connected.accounts || []).filter(Boolean);
+  if (!addresses.length || yourBitmapsLoading) return;
+  yourBitmapsLoading = true;
+  yourBitmapsError = "";
+  renderWallet();
+  const found = new Map();
+  try {
+    for (const address of addresses) {
+      for (const bitmap of await ownedBitmaps(address)) {
+        found.set(bitmap.height, { id: bitmap.id, number: bitmap.number, confirmed: bitmap.confirmed, address });
+      }
+      yourBitmaps = found;
+      renderWallet();
+    }
+  } catch (error) {
+    yourBitmapsError = String(error?.message || error);
+  }
+  yourBitmaps = found;
+  yourBitmapsLoading = false;
+  renderWallet();
+}
+
+async function reloadListings() {
+  const map = await loadListings();
+  listings = [...map.values()];
+  renderSale();
+  if (connected) renderWallet();
+}
+
+// --- List dialog: list a seal or a bitmap for sale (same as the home page) ---
+
+const listDialog = document.querySelector("#list-dialog");
+const listDialogBody = document.querySelector("#list-dialog-body");
+let listDialogHeight = null;
+let listDialogKind = "seal";
+
+function btcInputValue(price) {
+  const n = Number(price);
+  if (!Number.isFinite(n) || n <= 0) return "";
+  return (n / 1e8).toFixed(5).replace(/\.?0+$/, "");
+}
+
+function listDialogHtml(kind, height, listing) {
+  const btc = listing ? btcInputValue(listing.price) : "";
+  const action = listing ? "Update price" : "List for sale";
+  const cancel = listing ? `<button type="button" class="chip" id="list-cancel">Cancel listing</button>` : "";
+  let top;
+  if (kind === "bitmap") {
+    const bitmap = yourBitmaps.get(height);
+    const picture = bitmapSvgCache.has(height) ? dataImage(bitmapSvgCache.get(height), `${height}.bitmap.svg`) : bitmapGlyph(height);
+    top = `
+      <div class="seal-dialog-top">
+        ${picture}
+        <div>
+          <h3 id="list-dialog-title">${height}.bitmap</h3>
+          <p class="facts">${bitmap?.number ? `Inscription ${Number(bitmap.number).toLocaleString("en-US", { useGrouping: false })} · ` : ""}block ${Number(height).toLocaleString("en-US", { useGrouping: false })}</p>
+        </div>
+      </div>`;
+  } else {
+    const seal = sealByHeight(height);
+    const block = seal ? storedBlock(seal) : null;
+    top = `
+      <div class="seal-dialog-top">
+        ${block ? glyphImage(block) : ""}
+        <div>
+          <h3 id="list-dialog-title">${Number(height).toLocaleString("en-US", { useGrouping: false })}.seal</h3>
+          <p class="facts">${rings(Number(height))} circles</p>
+        </div>
+      </div>`;
+  }
+  return `
+    ${top}
+    <form id="list-form" class="list-form">
+      <label class="sr" for="list-price">Price in BTC</label>
+      <div class="price-row">
+        <input id="list-price" name="price" inputmode="decimal" autocomplete="off" spellcheck="false" placeholder="price in BTC" value="${btc}">
+        <span class="usd" id="list-usd"></span>
+      </div>
+      <button type="submit" class="inscribe">${action}</button>
+      ${cancel}
+      <p class="result" id="list-note" role="status"></p>
+    </form>
+  `;
+}
+
+function openListDialog(kind, height) {
+  height = Number(height);
+  if (kind === "bitmap") {
+    if (!yourBitmaps.has(height)) return;
+  } else {
+    kind = "seal";
+    if (!sealByHeight(height)) return;
+  }
+  listDialogKind = kind;
+  listDialogHeight = height;
+  listDialogBody.innerHTML = listDialogHtml(kind, height, listingFor(kind, height));
+  if (!listDialog.open) listDialog.showModal();
+  document.querySelector("#list-dialog-close").focus();
+  updateListUsd();
+}
+
+function updateListUsd() {
+  const slot = listDialogBody.querySelector("#list-usd");
+  if (!slot) return;
+  const btc = Number(listDialogBody.querySelector("#list-price")?.value);
+  slot.textContent = btc > 0 && btcPrice ? `≈ $${(btc * btcPrice).toLocaleString("en-US", { useGrouping: false, maximumFractionDigits: 2 })}` : "";
+  validateListPrice();
+}
+
+function validateListPrice() {
+  const submit = listDialogBody.querySelector('#list-form button[type="submit"]');
+  if (!submit) return;
+  const listing = listingFor(listDialogKind, listDialogHeight);
+  const btc = Number(listDialogBody.querySelector("#list-price")?.value);
+  const price = Math.round(btc * 1e8);
+  const valid = Number.isFinite(btc) && btc > 0 && price >= 1000 && price % 1000 === 0 && (!listing || price !== Number(listing.price));
+  submit.disabled = !valid;
+}
+
+function repaintListDialog(message, bad) {
+  const kind = listDialogKind;
+  const height = listDialogHeight;
+  const exists = kind === "bitmap" ? yourBitmaps.has(height) : Boolean(sealByHeight(height));
+  if (exists) {
+    listDialogBody.innerHTML = listDialogHtml(kind, height, listingFor(kind, height));
+    updateListUsd();
+  }
+  const note = listDialogBody.querySelector("#list-note");
+  if (note && message) {
+    note.className = bad ? "result bad" : "result";
+    note.textContent = message;
+  }
+}
+
+function setListBusy(active, label) {
+  for (const button of listDialogBody.querySelectorAll("#list-form button")) {
+    button.disabled = true;
+    if (!button.dataset.label) button.dataset.label = button.textContent;
+  }
+  if (active) active.textContent = label;
+}
+
+function setListIdle() {
+  for (const button of listDialogBody.querySelectorAll("#list-form button")) {
+    button.disabled = false;
+    if (button.dataset.label) {
+      button.textContent = button.dataset.label;
+      delete button.dataset.label;
+    }
+  }
+  updateListUsd();
+}
+
+listDialogBody.addEventListener("input", (event) => {
+  if (event.target.id !== "list-price") return;
+  updateListUsd();
+});
+
+listDialog.addEventListener("close", () => {
+  listDialogHeight = null;
+  listDialogKind = "seal";
+});
+listDialog.addEventListener("click", (event) => {
+  if (event.target === listDialog) listDialog.close();
+});
+document.querySelector("#list-dialog-close").addEventListener("click", () => listDialog.close());
+
+listDialogBody.addEventListener("submit", async (event) => {
+  if (!event.target.matches("#list-form")) return;
+  event.preventDefault();
+  const note = listDialogBody.querySelector("#list-note");
+  const btc = Number(listDialogBody.querySelector("#list-price").value);
+  const price = Math.round(btc * 1e8);
+  if (!Number.isFinite(btc) || btc <= 0 || price < 1000 || price % 1000 !== 0) {
+    note.className = "result bad";
+    note.textContent = "Price must be in BTC, at least 0.00001, with at most 5 decimals.";
+    return;
+  }
+  if (!connected) {
+    note.className = "result bad";
+    note.textContent = "Connect a wallet first.";
+    return;
+  }
+  const height = listDialogHeight;
+  const kind = listDialogKind;
+  const address = connected.accounts[0] || "";
+  const timestamp = Math.floor(Date.now() / 1000);
+  const button = event.target.querySelector('button[type="submit"]');
+  note.className = "result";
+  note.textContent = "Waiting for the wallet…";
+  setListBusy(button, "Signing…");
+  try {
+    const signature = await signMessage(connected.id, address, listMessage(kind, height, price, timestamp));
+    setListBusy(button, "Saving…");
+    const payload = { kind, height, price, address, timestamp, signature };
+    if (kind === "bitmap") payload.id = yourBitmaps.get(height)?.id || "";
+    await postJson("/api/list", payload);
+    await reloadListings();
+    repaintListDialog(`Listed ${height}.${kind} for ${btcLabel(price)}.`);
+  } catch (error) {
+    setListIdle();
+    note.className = "result bad";
+    note.textContent = `Could not list: ${error.message}`;
+  }
+});
+
+listDialogBody.addEventListener("click", async (event) => {
+  const cancelButton = event.target.closest("#list-cancel");
+  if (!cancelButton) return;
+  if (!connected) return;
+  const note = listDialogBody.querySelector("#list-note");
+  const height = listDialogHeight;
+  const kind = listDialogKind;
+  const address = connected.accounts[0] || "";
+  const timestamp = Math.floor(Date.now() / 1000);
+  note.className = "result";
+  note.textContent = "Waiting for the wallet…";
+  setListBusy(cancelButton, "Signing…");
+  try {
+    const signature = await signMessage(connected.id, address, cancelMessage(kind, height, timestamp));
+    setListBusy(cancelButton, "Saving…");
+    await postJson("/api/cancel", { kind, height, address, timestamp, signature });
+    await reloadListings();
+    repaintListDialog(`Cancelled the listing for ${height}.${kind}.`);
+  } catch (error) {
+    setListIdle();
+    note.className = "result bad";
+    note.textContent = `Could not cancel: ${error.message}`;
+  }
+});
+
+// Drawer open/close and the wallet card actions.
+walletDrawerClose?.addEventListener("click", () => walletDialog.close());
+walletDialog?.addEventListener("click", (event) => {
+  if (event.target === walletDialog) walletDialog.close();
+});
+walletDrawerCopy?.addEventListener("click", async () => {
+  if (!connected) return;
+  const full = connected.accounts[0] || "";
+  if (!full) return;
+  try {
+    await navigator.clipboard.writeText(full);
+  } catch {
+    return;
+  }
+  const before = walletDrawerCopy.textContent;
+  walletDrawerCopy.textContent = "Copied ✓";
+  clearTimeout(copyTimer);
+  copyTimer = setTimeout(() => {
+    walletDrawerCopy.textContent = before;
+  }, 1500);
+});
+
+yourWallet.addEventListener("click", (event) => {
+  const listSeal = event.target.closest("[data-list-seal]");
+  if (listSeal) {
+    openListDialog("seal", Number(listSeal.dataset.listSeal));
+    return;
+  }
+  const listBitmap = event.target.closest("[data-list-bitmap]");
+  if (listBitmap) {
+    openListDialog("bitmap", Number(listBitmap.dataset.listBitmap));
+    return;
+  }
+});
+
+yourPages.addEventListener("click", (event) => {
+  const button = event.target.closest("[data-your-page]");
+  if (!button || button.disabled) return;
+  if (button.dataset.yourPage === "prev") yourPage -= 1;
+  else if (button.dataset.yourPage === "next") yourPage += 1;
+  renderWallet();
+  scrollWalletDrawerTop();
+});
+
+yourFilters?.addEventListener("click", (event) => {
+  const button = event.target.closest("[data-your-filter]");
+  if (!button || button.dataset.yourFilter === yourFilter) return;
+  yourFilter = button.dataset.yourFilter;
+  yourPage = 1;
+  renderWallet();
+  scrollWalletDrawerTop();
+});
+
 // --- Load ---
 
 async function load() {
@@ -851,10 +1361,11 @@ async function load() {
   listings = [...listingsMap.values()];
   if (!Array.isArray(seals)) seals = [];
   renderSale();
+  if (connected) renderWallet();
 }
 
 connected = loadConnection();
-paintWallet();
+paintWallet(false);
 paintMarketMenu();
 paintMarketSpecialButton();
 load();
