@@ -181,6 +181,7 @@ export async function finalizeBuyPsbt({ signedBuyPsbt, sellPsbt, network = "main
   if (sellerInput.tapInternalKey) patch.tapInternalKey = sellerInput.tapInternalKey;
   if (sellerInput.tapKeySig) patch.tapKeySig = sellerInput.tapKeySig;
   if (sellerInput.partialSig) patch.partialSig = sellerInput.partialSig;
+  if (sellerInput.finalScriptWitness) patch.finalScriptWitness = sellerInput.finalScriptWitness;
   buyer.updateInput(SELLER_INDEX, patch);
   for (let i = 0; i < buyer.inputs.length; i += 1) {
     try { buyer.finalizeIdx(i); } catch { /* already final or not ours */ }
