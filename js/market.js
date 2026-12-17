@@ -377,6 +377,22 @@ const BITMAP_ICONS = {
   packed: Array(50).fill(1),
 };
 
+// Real block examples for the bitmap filter icons (found on-chain).
+const BITMAP_EXAMPLES = {
+  solo: 0,
+  duo: 170,
+  trio: 586,
+  quartet: 546,
+  quintet: null,
+  swarm: 979999,
+  mesh: null,
+  mosaic: 979999,
+  spire: 170,
+  banner: null,
+  scatter: 0,
+  packed: 979999,
+};
+
 function marketSpecialLabel() {
   if (marketSpecial === "all") return "Special";
   if (marketSpecial.startsWith("tx:")) {
@@ -422,7 +438,10 @@ function marketBitmapGridHtml(items, tab) {
       return f.test(item.values.length);
     });
     const sample = matches[0] || null;
-    const icon = `<span class="bitmap-icon">${bitmapSvg(sample ? sample.values : BITMAP_ICONS[f.key])}</span>`;
+    const exampleHeight = BITMAP_EXAMPLES[f.key];
+    const exampleValues = exampleHeight != null ? bitmapValuesCache.get(exampleHeight) : null;
+    const iconValues = sample ? sample.values : (exampleValues || BITMAP_ICONS[f.key]);
+    const icon = `<span class="bitmap-icon">${bitmapSvg(iconValues)}</span>`;
     return `<button type="button" class="special-card${on ? " on" : ""}" data-market-special="${key}">
       ${icon}
       <span class="special-name">${f.label}</span>
@@ -527,6 +546,9 @@ function openMarketSpecial() {
     marketSpecialTab = marketSpecial.startsWith("form:") ? "form" : "tx";
     for (const listing of activeListings().filter((l) => listingKind(l) === "bitmap")) {
       scheduleBitmap(Number(listing.height));
+    }
+    for (const height of Object.values(BITMAP_EXAMPLES)) {
+      if (height != null) scheduleBitmap(Number(height));
     }
   } else {
     marketSpecialTab = marketSpecial.startsWith("shape:") ? "shapes" : "numbers";
