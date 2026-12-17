@@ -5,7 +5,7 @@
 import { bitmapSvg, bitmapLayout, logTxSize } from "./bitmap.js?v=7";
 import { glyphSvg } from "./glyph.js?v=11";
 import { allWallets, availableWallets, clearConnection, connectWallet, getAddresses, isMobileDevice, loadConnection, saveConnection, signMessage, signPsbt } from "./wallet.js?v=19";
-import { listingKind, loadListings, loadBtcPrice, usdForSats, postJson, listMessage, cancelMessage } from "./market-lib.js?v=5";
+import { listingKind, listingKey, loadListings, loadBtcPrice, usdForSats, postJson, listMessage, cancelMessage } from "./market-lib.js?v=5";
 import { buildSellPsbt, buildBuyPsbt, finalizeBuyPsbt } from "./sale.js?v=2";
 import { SPECIAL_FILTERS, SHAPE_FILTERS, SHAPE_BY_KEY, CANONICAL_SHAPES, shapeOf, shapeMatches, shapeIcon, specialLabel, rings } from "./filters.js?v=1";
 
@@ -33,6 +33,58 @@ let listings = [];
 let connected = null;
 let copyTimer = 0;
 let btcPrice = 0; // live USD price of one bitcoin, for the $ readout
+
+// --- Testnet mode: on a testnet the market is client-side (localStorage),
+// because market.py and seals.json are mainnet-only. For testing only. ---
+function isTestnetMode() {
+  const net = new URLSearchParams(location.search).get("net");
+  if (net === "testnet3" || net === "testnet4" || net === "signet") return true;
+  return /^(tb|bcrt)/i.test(connected?.accounts?.[0] || "");
+}
+
+const TESTNET_LISTINGS_KEY = "seal.testnet.listings";
+
+function loadTestnetListings() {
+  try {
+    const raw = localStorage.getItem(TESTNET_LISTINGS_KEY);
+    const list = raw ? JSON.parse(raw) : [];
+    const map = new Map();
+    if (Array.isArray(list)) {
+      for (const entry of list) {
+        const height = Number(entry?.height);
+        if (Number.isInteger(height) && entry.status !== "sold" && entry.status !== "cancelled") {
+          map.set(listingKey(listingKind(entry), height), entry);
+        }
+      }
+    }
+    return map;
+  } catch {
+    return new Map();
+  }
+}
+
+function saveTestnetListings(map) {
+  try {
+    localStorage.setItem(TESTNET_LISTINGS_KEY, JSON.stringify([...map.values()]));
+  } catch {}
+}
+
+async function loadListingsForMarket() {
+  return isTestnetMode() ? loadTestnetListings() : loadListings();
+}
+
+async function postListing(path, payload) {
+  if (!isTestnetMode()) return postJson(path, payload);
+  const map = loadTestnetListings();
+  const key = listingKey(payload.kind, payload.height);
+  if (path === "/api/list") {
+    map.set(key, { ...payload, status: "active", createdAt: payload.timestamp });
+  } else if (path === "/api/cancel") {
+    map.delete(key);
+  }
+  saveTestnetListings(map);
+  return { ok: true };
+}
 let yourBitmaps = new Map(); // height -> { id, number, confirmed, address }
 let yourBitmapsLoading = false;
 let yourBitmapsError = "";
@@ -1238,7 +1290,7 @@ async function loadYourBitmaps() {
 }
 
 async function reloadListings() {
-  const map = await loadListings();
+  const map = await loadListingsForMarket();
   listings = [...map.values()];
   renderSale();
   if (connected) renderWallet();
@@ -1596,7 +1648,7 @@ listDialogBody.addEventListener("submit", async (event) => {
     setListBusy(button, "Saving…");
     const payload = { kind, height, price, address, timestamp, signature, psbt: toBase64Psbt(signed), satpoint: `${satpoint.txid}:${satpoint.vout}:${satpoint.offset}` };
     if (kind === "bitmap") payload.id = yourBitmaps.get(height)?.id || "";
-    await postJson("/api/list", payload);
+    await postListing("/api/list", payload);
     await reloadListings();
     repaintListDialog(`Listed ${height}.${kind} for ${btcLabel(price)}.`);
   } catch (error) {
@@ -1621,7 +1673,7 @@ listDialogBody.addEventListener("click", async (event) => {
   try {
     const signature = await signMessage(connected.id, address, cancelMessage(kind, height, timestamp));
     setListBusy(cancelButton, "Saving…");
-    await postJson("/api/cancel", { kind, height, address, timestamp, signature });
+    await postListing("/api/cancel", { kind, height, address, timestamp, signature });
     await reloadListings();
     repaintListDialog(`Cancelled the listing for ${height}.${kind}.`);
   } catch (error) {
@@ -1717,7 +1769,7 @@ async function load() {
   const sealsUrl = local ? "https://dev.sealprotocol.art/seals.json" : "/seals.json";
   const [sealsRes, listingsMap] = await Promise.all([
     fetch(sealsUrl, { cache: "no-store" }).catch(() => null),
-    loadListings(),
+    loadListingsForMarket(),
   ]);
   seals = sealsRes && sealsRes.ok ? await sealsRes.json() : [];
   listings = [...listingsMap.values()];
