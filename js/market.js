@@ -369,15 +369,21 @@ const BITMAP_ICONS = {
   quartet: [1, 1, 1, 1],
   quintet: [1, 1, 1, 1, 1],
   swarm: Array(20).fill(1),
-  mesh: Array(30).fill(1),
-  mosaic: [1, 10, 100, 1000, 10000, 100000],
-  spire: [100000, 100000, 100000, 100000, 100000, 100000],
-  banner: [100000, 100000, 100000],
-  scatter: [1, 1, 1],
-  packed: Array(50).fill(1),
+  // Form icons: each value maps to a square side via logTxSize, so the chosen
+  // sat totals give a layout that reads as the name (fine grid, coarse grid,
+  // mixed sizes, tall column, wide strip, few squares).
+  mesh: Array(30).fill(100000),
+  mosaic: [100000, 100000, 5000000, 50000000, 500000000, 5000000000],
+  spire: [5000000000, 5000000000, 5000000000],
+  banner: [100000, 100000],
+  scatter: [100000, 100000, 100000],
+  packed: Array(20).fill(5000000),
 };
 
-// Real block examples for the bitmap filter icons (found on-chain).
+// Real block examples for the Tx filter icons (found on-chain). The Form
+// filters use the canonical icons above: a single real block can satisfy more
+// than one form, so reusing it made the icons identical (and some, like the old
+// spire = block 170, did not even match their own form).
 const BITMAP_EXAMPLES = {
   solo: 0,
   duo: 170,
@@ -386,11 +392,11 @@ const BITMAP_EXAMPLES = {
   quintet: null,
   swarm: 979999,
   mesh: null,
-  mosaic: 979999,
-  spire: 170,
+  mosaic: null,
+  spire: null,
   banner: null,
-  scatter: 0,
-  packed: 979999,
+  scatter: null,
+  packed: null,
 };
 
 function marketSpecialLabel() {
