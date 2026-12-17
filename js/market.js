@@ -375,28 +375,9 @@ const BITMAP_ICONS = {
   mesh: Array(30).fill(100000),
   mosaic: [100000, 100000, 5000000, 50000000, 500000000, 5000000000],
   spire: [5000000000, 5000000000, 5000000000],
-  banner: [100000, 100000],
-  scatter: [100000, 100000, 100000],
+  banner: Array(12).fill(100000),
+  scatter: [100000, 5000000, 50000000],
   packed: Array(20).fill(5000000),
-};
-
-// Real block examples for the Tx filter icons (found on-chain). The Form
-// filters use the canonical icons above: a single real block can satisfy more
-// than one form, so reusing it made the icons identical (and some, like the old
-// spire = block 170, did not even match their own form).
-const BITMAP_EXAMPLES = {
-  solo: 0,
-  duo: 170,
-  trio: 586,
-  quartet: 546,
-  quintet: null,
-  swarm: 979999,
-  mesh: null,
-  mosaic: null,
-  spire: null,
-  banner: null,
-  scatter: null,
-  packed: null,
 };
 
 function marketSpecialLabel() {
@@ -443,11 +424,10 @@ function marketBitmapGridHtml(items, tab) {
       }
       return f.test(item.values.length);
     });
-    const sample = matches[0] || null;
-    const exampleHeight = BITMAP_EXAMPLES[f.key];
-    const exampleValues = exampleHeight != null ? bitmapValuesCache.get(exampleHeight) : null;
-    const iconValues = sample ? sample.values : (exampleValues || BITMAP_ICONS[f.key]);
-    const icon = `<span class="bitmap-icon">${bitmapSvg(iconValues)}</span>`;
+    // Always the canonical icon that reads as the name: a single listed bitmap
+    // can match several forms at once, so using the first real match made the
+    // icons identical across filters.
+    const icon = `<span class="bitmap-icon">${bitmapSvg(BITMAP_ICONS[f.key])}</span>`;
     return `<button type="button" class="special-card${on ? " on" : ""}" data-market-special="${key}">
       ${icon}
       <span class="special-name">${f.label}</span>
@@ -552,9 +532,6 @@ function openMarketSpecial() {
     marketSpecialTab = marketSpecial.startsWith("form:") ? "form" : "tx";
     for (const listing of activeListings().filter((l) => listingKind(l) === "bitmap")) {
       scheduleBitmap(Number(listing.height));
-    }
-    for (const height of Object.values(BITMAP_EXAMPLES)) {
-      if (height != null) scheduleBitmap(Number(height));
     }
   } else {
     marketSpecialTab = marketSpecial.startsWith("shape:") ? "shapes" : "numbers";
