@@ -1277,6 +1277,14 @@ body.has-tray { padding-bottom: 72px; }
   padding: 0 2px;
 }
 .inscribe-fee input:focus { outline: none; color: var(--orange); }
+.inscribe-pending-inline {
+  margin-top: 14px;
+  font-family: var(--mono);
+  font-size: 13px;
+  color: var(--muted);
+}
+.inscribe-pending-inline .chip { margin-left: 4px; }
+
 
 /* Inscribe dialog: the market dropdown (UniSat, Ordinals Wallet, Satflow, OKX). */
 .inscribe-market { position: relative; display: inline-block; }

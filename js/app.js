@@ -3171,6 +3171,7 @@ function inscribeDialogHtml(heights) {
       <button type="button" class="chip" id="inscribe-dialog-cancel">Cancel</button>
     </div>` : `<div class="inscribe-actions"><button type="button" class="chip" id="inscribe-dialog-cancel">Close</button></div>`}
     ${!connected && PUBLIC_SITE && ordered.length ? `<p class="facts">Each option is a <strong>web link</strong>: it opens that market's inscribe page with the text ready (or to paste).</p>` : ""}
+    <div id="inscribe-dialog-pending" class="inscribe-pending-inline" hidden></div>
     <div id="inscribe-dialog-history"></div>
   `;
 }
@@ -3396,58 +3397,29 @@ async function inscribeTxStatus(network, txid) {
   }
 }
 
-async function renderPending() {
-  if (!inscribePending) return;
-  const mod = await import("./inscribe.js?v=12");
-  let records = [];
-  try {
-    records = Object.values(mod.loadPending());
-  } catch {
-    records = [];
-  }
-  if (!records.length) {
-    inscribePending.hidden = true;
-    inscribePending.innerHTML = "";
-    return;
-  }
-  const record = records[records.length - 1];
-  const net = record.network || "mainnet";
-  const [commitStatus, revealStatus] = await Promise.all([
-    inscribeTxStatus(net, record.commitTxid),
-    inscribeTxStatus(net, record.revealTxid),
-  ]);
-  if (commitStatus.confirmed && revealStatus.confirmed) {
-    mod.clearPending(record.commitTxid);
-    inscribePending.hidden = true;
-    inscribePending.innerHTML = "";
-    return;
-  }
-  inscribePending.hidden = false;
-  const state = revealStatus.confirmed
-    ? "reveal confirmed"
-    : commitStatus.confirmed ? "commit confirmed, reveal pending" : "commit pending";
-  inscribePending.innerHTML = `Inscription ${escapeText(record.text || "")} · ${state}. `
-    + `<button type="button" class="chip" id="inscribe-bump">Bump fee</button> `
-    + `<button type="button" class="chip" id="inscribe-rebroadcast">Rebroadcast</button>`;
-  setTimeout(() => { if (!inscribePending.hidden) renderPending(); }, 60000);
-
-  const rebroadcast = inscribePending.querySelector("#inscribe-rebroadcast");
+function paintPending(target, record, net, commitStatus, mod) {
+  if (!target) return;
+  const state = commitStatus.confirmed ? "commit confirmed, reveal pending" : "commit pending";
+  target.hidden = false;
+  target.innerHTML = `Inscription ${escapeText(record.text || "")} · ${state}. `
+    + `<button type="button" class="chip" data-pending="bump">Bump fee</button> `
+    + `<button type="button" class="chip" data-pending="rebroadcast">Rebroadcast</button>`;
+  const rebroadcast = target.querySelector('[data-pending="rebroadcast"]');
   rebroadcast?.addEventListener("click", async () => {
     rebroadcast.disabled = true;
     rebroadcast.textContent = "Broadcasting…";
     try {
       await mod.broadcast(record.commitHex, net);
       await mod.broadcast(record.revealHex, net);
-      inscribePending.textContent = "Rebroadcast sent.";
-      setTimeout(() => { inscribePending.hidden = true; }, 4000);
+      target.textContent = "Rebroadcast sent.";
+      setTimeout(() => { target.hidden = true; }, 4000);
     } catch (error) {
       rebroadcast.disabled = false;
       rebroadcast.textContent = "Rebroadcast";
-      inscribePending.textContent = `Could not rebroadcast: ${error.message}`;
+      target.textContent = `Could not rebroadcast: ${error.message}`;
     }
   });
-
-  const bump = inscribePending.querySelector("#inscribe-bump");
+  const bump = target.querySelector('[data-pending="bump"]');
   bump?.addEventListener("click", async () => {
     bump.disabled = true;
     bump.textContent = "Bumping…";
@@ -3455,13 +3427,11 @@ async function renderPending() {
       const oldRate = Number(record.revealFee) / Math.max(1, Number(record.revealVsize)) || Number(nextFeeRate) || 1;
       const rate = Math.max(1, Math.round(Math.max(oldRate * 2, Number(feeRates.fast) || 1, 1) * 10) / 10);
       if (commitStatus.confirmed) {
-        // Reveal only: same commit, signed by the temporary key. No wallet prompt.
         const reveal = await mod.bumpReveal(record, record.commitTxid, rate);
         await mod.broadcast(reveal.hex, net);
         mod.savePending({ ...record, revealTxid: reveal.txid, revealHex: reveal.hex, revealFee: reveal.fee, revealVsize: reveal.vsize });
-        inscribePending.textContent = `Reveal replaced at ${rate} sat/vB (${reveal.txid.slice(0, 10)}…).`;
+        target.textContent = `Reveal replaced at ${rate} sat/vB (${reveal.txid.slice(0, 10)}…).`;
       } else {
-        // Commit still pending: rebuild the whole commit+reveal and re-sign once.
         if (!connected) throw new Error("Reconnect the wallet to sign the replacement commit.");
         if (!Array.isArray(record.utxos) || !record.utxos.length) throw new Error("Coin data missing; use Rebroadcast instead.");
         const plan = await mod.planInscription({
@@ -3487,15 +3457,38 @@ async function renderPending() {
         await mod.broadcast(commit.hex, net);
         await mod.broadcast(reveal.hex, net);
         mod.clearPending(record.commitTxid);
-        inscribePending.textContent = `Replacement commit sent at ${rate} sat/vB (${commit.txid.slice(0, 10)}…).`;
+        target.textContent = `Replacement commit sent at ${rate} sat/vB (${commit.txid.slice(0, 10)}…).`;
       }
       setTimeout(() => { renderPending(); }, 1500);
     } catch (error) {
       bump.disabled = false;
       bump.textContent = "Bump fee";
-      inscribePending.textContent = `Could not bump: ${error.message}`;
+      target.textContent = `Could not bump: ${error.message}`;
     }
   });
+}
+
+async function renderPending() {
+  const mod = await import("./inscribe.js?v=12");
+  let records = [];
+  try { records = Object.values(mod.loadPending()); } catch { records = []; }
+  const targets = [inscribePending, document.querySelector("#inscribe-dialog-pending")].filter(Boolean);
+  if (!targets.length) return;
+  const hideAll = () => { for (const t of targets) { t.hidden = true; t.innerHTML = ""; } };
+  if (!records.length) { hideAll(); return; }
+  const record = records[records.length - 1];
+  const net = record.network || "mainnet";
+  const [commitStatus, revealStatus] = await Promise.all([
+    inscribeTxStatus(net, record.commitTxid),
+    inscribeTxStatus(net, record.revealTxid),
+  ]);
+  if (revealStatus.confirmed) {
+    if (commitStatus.confirmed) mod.clearPending(record.commitTxid);
+    hideAll();
+    return;
+  }
+  for (const target of targets) paintPending(target, record, net, commitStatus, mod);
+  setTimeout(() => { if (targets.some((t) => !t.hidden)) renderPending(); }, 60000);
 }
 
 renderPending();
@@ -3565,6 +3558,7 @@ async function renderHistory() {
   if (freeHistory) freeHistory.hidden = !list.length;
   const box = document.querySelector("#inscribe-dialog-history");
   if (box) box.innerHTML = historyMiniHtml(list, 6, walletId, address);
+  renderPending();
 }
 
 renderHistory();
