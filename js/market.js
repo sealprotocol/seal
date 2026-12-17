@@ -375,9 +375,30 @@ const BITMAP_ICONS = {
   mesh: Array(30).fill(100000),
   mosaic: [100000, 100000, 5000000, 50000000, 500000000, 5000000000],
   spire: [5000000000, 5000000000, 5000000000],
-  banner: Array(12).fill(100000),
+  banner: [625000000, 100000, 100000],
   scatter: [100000, 5000000, 50000000],
   packed: Array(20).fill(5000000),
+};
+
+// Real block examples for the filter icons (found on-chain), one distinct block
+// per category so no two filters show the same picture. The icon always uses
+// this example (not the listed bitmap: a single listing can match several forms
+// at once, which made the icons identical). mesh (max<=2) is impossible because
+// the coinbase is always large; quintet and banner have no distinct real block
+// yet, so they fall back to the canonical icon above.
+const BITMAP_EXAMPLES = {
+  solo: 0,
+  duo: 170,
+  trio: 586,
+  quartet: 546,
+  quintet: null,
+  swarm: 979999,
+  mesh: null,
+  mosaic: 978000,
+  spire: 2813,
+  banner: null,
+  scatter: 3309,
+  packed: 979000,
 };
 
 function marketSpecialLabel() {
@@ -424,10 +445,12 @@ function marketBitmapGridHtml(items, tab) {
       }
       return f.test(item.values.length);
     });
-    // Always the canonical icon that reads as the name: a single listed bitmap
-    // can match several forms at once, so using the first real match made the
-    // icons identical across filters.
-    const icon = `<span class="bitmap-icon">${bitmapSvg(BITMAP_ICONS[f.key])}</span>`;
+    // Always the example block that reads as the name (or the canonical icon
+    // when there is no distinct real block), never the listed bitmap: a single
+    // listing can match several forms at once, which made the icons identical.
+    const exampleHeight = BITMAP_EXAMPLES[f.key];
+    const exampleValues = exampleHeight != null ? bitmapValuesCache.get(exampleHeight) : null;
+    const icon = `<span class="bitmap-icon">${bitmapSvg(exampleValues || BITMAP_ICONS[f.key])}</span>`;
     return `<button type="button" class="special-card${on ? " on" : ""}" data-market-special="${key}">
       ${icon}
       <span class="special-name">${f.label}</span>
@@ -532,6 +555,9 @@ function openMarketSpecial() {
     marketSpecialTab = marketSpecial.startsWith("form:") ? "form" : "tx";
     for (const listing of activeListings().filter((l) => listingKind(l) === "bitmap")) {
       scheduleBitmap(Number(listing.height));
+    }
+    for (const height of Object.values(BITMAP_EXAMPLES)) {
+      if (height != null) scheduleBitmap(Number(height));
     }
   } else {
     marketSpecialTab = marketSpecial.startsWith("shape:") ? "shapes" : "numbers";
