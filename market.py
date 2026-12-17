@@ -614,6 +614,8 @@ def handle_list(body):
     address = str(body.get("address") or "")
     timestamp = body.get("timestamp")
     signature = body.get("signature")
+    psbt = str(body.get("psbt") or "")
+    satpoint = str(body.get("satpoint") or "")
     if not isinstance(height, int) or height < 0:
         return 400, "height must be a whole number"
     if not isinstance(price, int) or price < MIN_PRICE:
@@ -622,6 +624,8 @@ def handle_list(body):
         return 400, "address is required"
     if not fresh(timestamp):
         return 400, "the signature is missing or too old"
+    if psbt and not re.fullmatch(r"[0-9a-fA-F]{64}:[0-9]+:[0-9]+", satpoint):
+        return 400, "a signed PSBT needs a satpoint (txid:vout:offset)"
     if kind == "bitmap":
         inscription = str(body.get("id") or "")
         if not inscription:
@@ -661,6 +665,8 @@ def handle_list(body):
             "seller": address,
             "createdAt": int(timestamp),
             "status": "active",
+            "satpoint": satpoint,
+            "psbt": psbt,
         })
         write_listings(rows)
     return 200, {"ok": True, "kind": kind, "height": height, "price": price}

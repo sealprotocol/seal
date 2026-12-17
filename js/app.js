@@ -1,6 +1,6 @@
 import { bitmapSvg, logTxSize } from "./bitmap.js?v=7";
 import { figureBits, glyphSvg } from "./glyph.js?v=11";
-import { allWallets, availableWallets, clearConnection, connectWallet, getAddresses, getDirtyOutpoints, isMobileDevice, loadConnection, saveConnection, signMessage, signPsbt } from "./wallet.js?v=18";
+import { allWallets, availableWallets, clearConnection, connectWallet, getAddresses, getDirtyOutpoints, isMobileDevice, loadConnection, saveConnection, signMessage, signPsbt } from "./wallet.js?v=19";
 import { cancelMessage, listingKey, listMessage, loadBtcPrice, loadListings, postJson } from "./market-lib.js?v=5";
 import { rings, isSquare, isFibonacci, PERFECT_NUMBERS, CONSTANT_HEIGHTS, CURIOSITY_HEIGHTS, SPECIAL_FILTERS, SPECIAL_BY_KEY, specialTest, specialLabel, SHAPE_FILTERS, SHAPE_BY_KEY, CANONICAL_SHAPES, shapeOf, shapeTest, shapeMatches, shapeIcon, shapeReading } from "./filters.js?v=1";
 

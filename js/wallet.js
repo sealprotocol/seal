@@ -36,10 +36,10 @@ const PROVIDERS = [
       const pubkey = typeof u.getPublicKey === "function" ? await u.getPublicKey() : "";
       return singleTaproot(address, pubkey);
     },
-    signPsbt: async (psbtBase64, { address, indices } = {}) => {
+    signPsbt: async (psbtBase64, { address, indices, sighashTypes } = {}) => {
       const u = window.unisat;
       if (typeof u.signPsbt !== "function") throw new Error("UniSat cannot sign PSBTs");
-      const toSignInputs = (indices || []).map((index) => ({ index, address }));
+      const toSignInputs = (indices || []).map((index) => ({ index, address, ...(sighashTypes ? { sighashTypes } : {}) }));
       return await u.signPsbt(base64ToHex(psbtBase64), { autoFinalized: false, toSignInputs });
     },
     signMessage: async (address, message) => {
@@ -81,12 +81,13 @@ const PROVIDERS = [
         ordinals: { address: ord.address, pubkey: ord.publicKey || "" },
       };
     },
-    signPsbt: async (psbtBase64, { address, indices } = {}) => {
+    signPsbt: async (psbtBase64, { address, indices, sighashTypes } = {}) => {
       const provider = window.XverseProviders?.BitcoinProvider;
       if (!provider || typeof provider.request !== "function") throw new Error("Xverse provider not found");
       const out = await provider.request("signPsbt", {
         psbt: psbtBase64,
         signInputs: { [address]: indices || [] },
+        ...(sighashTypes ? { sighashTypes } : {}),
         broadcast: false,
       });
       const result = out?.result ?? out ?? {};
@@ -179,10 +180,10 @@ const PROVIDERS = [
       const pubkey = typeof btc.getPublicKey === "function" ? await btc.getPublicKey() : "";
       return singleTaproot(address, pubkey);
     },
-    signPsbt: async (psbtBase64, { address, indices } = {}) => {
+    signPsbt: async (psbtBase64, { address, indices, sighashTypes } = {}) => {
       const btc = window.okxwallet?.bitcoin;
       if (!btc || typeof btc.signPsbt !== "function") throw new Error("OKX cannot sign PSBTs");
-      const toSignInputs = (indices || []).map((index) => ({ index, address }));
+      const toSignInputs = (indices || []).map((index) => ({ index, address, ...(sighashTypes ? { sighashTypes } : {}) }));
       return await btc.signPsbt(base64ToHex(psbtBase64), { autoFinalized: false, toSignInputs });
     },
     signMessage: async (address, message) => {
@@ -221,7 +222,7 @@ const PROVIDERS = [
       const pubkey = typeof t.getPublicKey === "function" ? await t.getPublicKey() : "";
       return singleTaproot(address, pubkey);
     },
-    signPsbt: async (psbtBase64, { address, indices } = {}) => {
+    signPsbt: async (psbtBase64, { address, indices, sighashTypes } = {}) => {
       const t = window.tapprotocol;
       if (typeof t.signPsbt !== "function") throw new Error("TAP Wallet cannot sign PSBTs");
       // TAP's TransactionSigningOptions uses `inputForSigns` (not UniSat's
@@ -229,7 +230,7 @@ const PROVIDERS = [
       // is non-empty, otherwise the confirm dialog is stuck. The canonical PSBT
       // form is hex; fall back to base64 only for the mobile "Argument must be
       // a Buffer" error (some mobile builds).
-      const inputForSigns = (indices || []).map((index) => ({ index, address }));
+      const inputForSigns = (indices || []).map((index) => ({ index, address, ...(sighashTypes ? { sighashTypes } : {}) }));
       const options = { autoFinalized: false, inputForSigns };
       try {
         return await t.signPsbt(base64ToHex(psbtBase64), options);
