@@ -1895,4 +1895,13 @@ body.has-tray { padding-bottom: 72px; }
 .special-preview-label { color: var(--orange); }
 .special-preview-height { color: var(--text); }
 .special-preview-empty { color: var(--muted); }
+.special-dialog .inscribe-actions {
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
+  margin-top: 12px;
+  padding: 10px 0 6px;
+  background: var(--bg);
+  border-top: 1px solid var(--line);
+}
 
