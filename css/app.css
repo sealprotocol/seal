@@ -300,16 +300,6 @@ button.chip.on {
   margin: 4px 0;
   background: var(--line);
 }
-.recent-menu .menu-head {
-  display: block;
-  margin: 2px 0 4px;
-  padding: 0 4px;
-  font-family: var(--mono);
-  font-size: 10px;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: var(--muted);
-}
 
 .recent-menu button.chip:hover { border-color: var(--line); }
 
