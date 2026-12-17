@@ -1760,7 +1760,7 @@ async function inscribeWithWallet(heights, target) {
       ordinalsAddress: addrs.ordinals.address,
       feeRate: rate,
       feeSats: INSCRIBE_NET === "mainnet" && SEAL_FEE_ADDRESS
-        ? (supportEnabled ? Math.max(500, Math.min(10000000, Number(supportSats) || 0)) : SEAL_FEE_PER_SEAL * unique.length)
+        ? (supportEnabled ? Math.max(SUPPORT_MIN, Math.min(10000000, Number(supportSats) || 0)) : SEAL_FEE_PER_SEAL * unique.length)
         : 0,
       feeAddress: SEAL_FEE_ADDRESS,
       utxos: clean,
@@ -2094,6 +2094,7 @@ let inscribeFeeMode = (() => { try { return localStorage.getItem("seal.fee.mode"
 let inscribeFeeCustom = (() => { try { return Math.max(1, Number(localStorage.getItem("seal.fee.custom")) || 0); } catch { return 0; } })();
 let supportEnabled = false;
 let supportSats = 1000;
+const SUPPORT_MIN = 330;
 
 function selectedFeeRate() {
   const fallback = Math.max(1, Number(nextFeeRate) || 1);
@@ -3163,10 +3164,11 @@ function inscribeDialogHtml(heights) {
   const supportRow = connected && INSCRIBE_NET === "mainnet" && SEAL_FEE_ADDRESS
     ? `<div class="inscribe-support" role="group" aria-label="Support Seal Protocol">
       <label class="chip${supportEnabled ? " on" : ""}"><input type="checkbox" id="support-toggle" data-support-toggle${supportEnabled ? " checked" : ""}> <span>Support Seal Protocol</span></label>
-      <label class="chip"><input type="number" id="support-sats" min="500" max="10000000" step="100" value="${Math.max(500, Number(supportSats) || 1000)}" data-support-sats${supportEnabled ? "" : " disabled"}> <span>sats</span></label>
+      <label class="chip"><input type="number" id="support-sats" min="${SUPPORT_MIN}" max="10000000" step="10" value="${Math.max(SUPPORT_MIN, Number(supportSats) || 1000)}" data-support-sats${supportEnabled ? "" : " disabled"}> <span>sats</span></label>
       <button type="button" class="chip chip-mini" data-support-preset="1000">1k</button>
       <button type="button" class="chip chip-mini" data-support-preset="5000">5k</button>
       <button type="button" class="chip chip-mini" data-support-preset="10000">10k</button>
+      <span class="support-hint">min ${SUPPORT_MIN} sats</span>
     </div>`
     : "";
   const heading = ordered.length
@@ -3293,7 +3295,14 @@ window.addEventListener("resize", () => {
 inscribeDialogBody.addEventListener("input", (event) => {
   const sats = event.target.closest("[data-support-sats]");
   if (!sats) return;
-  supportSats = Math.max(500, Math.min(10000000, Number(sats.value) || 0));
+  supportSats = Math.max(SUPPORT_MIN, Math.min(10000000, Number(sats.value) || 0));
+});
+inscribeDialogBody.addEventListener("change", (event) => {
+  const sats = event.target.closest("[data-support-sats]");
+  if (!sats) return;
+  const value = Math.max(SUPPORT_MIN, Math.min(10000000, Number(sats.value) || SUPPORT_MIN));
+  supportSats = value;
+  sats.value = value;
 });
 
 inscribeDialogBody.addEventListener("input", (event) => {
@@ -3692,7 +3701,7 @@ inscribeDialogBody.addEventListener("click", async (event) => {
   }
   const preset = event.target.closest("[data-support-preset]");
   if (preset) {
-    supportSats = Math.max(500, Number(preset.dataset.supportPreset) || 1000);
+    supportSats = Math.max(SUPPORT_MIN, Number(preset.dataset.supportPreset) || 1000);
     supportEnabled = true;
     const input = inscribeDialogBody.querySelector("[data-support-sats]");
     if (input) { input.value = supportSats; input.disabled = false; }
@@ -3755,8 +3764,9 @@ function supportDialogHtml() {
     <p class="facts">Seal Protocol is free and has no fees. If it has been useful to you, you can support it with any amount in sats. No obligation, no account.</p>
     <div class="support-amounts" role="group" aria-label="Amount">
       ${chips}
-      <label class="chip"><input type="number" id="support-custom" min="500" max="10000000" step="100" value="${Math.max(500, Number(supportAmount) || 1000)}" data-support-custom> <span>sats</span></label>
+      <label class="chip"><input type="number" id="support-custom" min="${SUPPORT_MIN}" max="10000000" step="10" value="${Math.max(SUPPORT_MIN, Number(supportAmount) || 1000)}" data-support-custom> <span>sats</span></label>
     </div>
+    <p class="facts support-hint">Minimum ${SUPPORT_MIN} sats (the network dust limit).</p>
     <p class="result" id="support-status" role="status">${supportStatus}</p>
     <div class="inscribe-actions">${action}</div>
     <div class="support-address">
@@ -3833,7 +3843,7 @@ supportDialog?.addEventListener("click", (event) => {
 supportDialogBody?.addEventListener("click", async (event) => {
   const preset = event.target.closest("[data-support-amount]");
   if (preset) {
-    supportAmount = Math.max(500, Number(preset.dataset.supportAmount) || 1000);
+    supportAmount = Math.max(SUPPORT_MIN, Number(preset.dataset.supportAmount) || 1000);
     supportDialogBody.innerHTML = supportDialogHtml();
     return;
   }
@@ -3885,7 +3895,14 @@ supportDialogBody?.addEventListener("click", async (event) => {
 supportDialogBody?.addEventListener("input", (event) => {
   const input = event.target.closest("[data-support-custom]");
   if (!input) return;
-  supportAmount = Math.max(500, Math.min(10000000, Number(input.value) || 0));
+  supportAmount = Math.max(SUPPORT_MIN, Math.min(10000000, Number(input.value) || 0));
+});
+supportDialogBody?.addEventListener("change", (event) => {
+  const input = event.target.closest("[data-support-custom]");
+  if (!input) return;
+  const value = Math.max(SUPPORT_MIN, Math.min(10000000, Number(input.value) || SUPPORT_MIN));
+  supportAmount = value;
+  input.value = value;
 });
 
 // --- List dialog (market): list a seal or a bitmap for sale, from "Your wallet" ---

@@ -1790,6 +1790,7 @@ body.has-tray { padding-bottom: 72px; }
 }
 .inscribe-support .chip { display: inline-flex; align-items: center; gap: 6px; }
 .inscribe-support input[type="number"] { width: 7em; }
+.support-hint { color: var(--muted); font-size: 11px; }
 
 /* Support Seal Protocol: the standalone donation dialog. */
 .support-dialog { max-width: 520px; }
