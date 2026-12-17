@@ -445,7 +445,11 @@ function filtered(query) {
     if (query && String(item.height) === query) return true;
     if (filter === "pair" && !pairHeights.has(Number(item.height))) return false;
     if (filter.startsWith("era:") && String(rings(item.height)) !== filter.slice(4)) return false;
-    if (special !== "all" && !specialTest(special, Number(item.height))) return false;
+    if (special !== "all") {
+      if (special.startsWith("shape:")) {
+        if (!shapeTest(special.slice(6), item)) return false;
+      } else if (!specialTest(special, Number(item.height))) return false;
+    }
     if (query && !String(item.height).startsWith(query)) return false;
     return true;
   });
@@ -678,7 +682,177 @@ function specialTest(key, height) {
   const def = SPECIAL_BY_KEY.get(key);
   return def ? def.test(Number(height)) : true;
 }
+
+// Shape filters: the picture is a 9x9 bitmap (left half from the block hash,
+// mirrored). These predicates read the shape, not the height, so they apply to
+// inscribed seals (whose block hash we have), not to free heights.
+function makeGrid(fn) {
+  return Array.from({ length: 9 }, (_, y) => Array.from({ length: 9 }, (_, x) => (fn(x, y) ? 1 : 0)));
+}
+
+const SHAPE_FILTERS = [
+  { key: "void", group: "Density", label: "Void", hint: "empty tablet", test: (s) => s.visual === 0 },
+  { key: "ember", group: "Density", label: "Ember", hint: "very few lit cells", test: (s) => s.visual > 0 && s.visual <= 25 },
+  { key: "rune", group: "Density", label: "Rune", hint: "sparse marks", test: (s) => s.visual > 25 && s.visual <= 30 },
+  { key: "relic", group: "Density", label: "Relic", hint: "dense artifact", test: (s) => s.visual >= 51 && s.visual < 56 },
+  { key: "idol", group: "Density", label: "Idol", hint: "heavy idol", test: (s) => s.visual >= 56 && s.visual < 81 },
+  { key: "monolith", group: "Density", label: "Monolith", hint: "solid block", test: (s) => s.visual === 81 },
+  { key: "sigil", group: "Topology", label: "Sigil", hint: "one connected body", test: (s) => s.visual > 0 && s.components === 1 },
+  { key: "twin", group: "Topology", label: "Twin", hint: "two pieces", test: (s) => s.components === 2 },
+  { key: "constellation", group: "Topology", label: "Constellation", hint: "many fragments", test: (s) => s.components >= 15 },
+  { key: "ingot", group: "Topology", label: "Ingot", hint: "no holes", test: (s) => s.visual > 0 && s.holes === 0 },
+  { key: "honeycomb", group: "Topology", label: "Honeycomb", hint: "many holes", test: (s) => s.holes >= 8 && s.holes < 10 },
+  { key: "sponge", group: "Topology", label: "Sponge", hint: "very porous", test: (s) => s.holes >= 10 },
+  { key: "ledger", group: "Structure", label: "Ledger", hint: "a full row", test: (s) => s.fullRows === 1 },
+  { key: "ladder", group: "Structure", label: "Ladder", hint: "two or more full rows", test: (s) => s.fullRows >= 2 },
+  { key: "pillar", group: "Structure", label: "Pillar", hint: "a full column", test: (s) => s.fullCols >= 1 && !s.centerBar },
+  { key: "spine", group: "Structure", label: "Spine", hint: "full center column", test: (s) => s.centerBar },
+  { key: "eye", group: "Structure", label: "Eye", hint: "center lit", test: (s) => s.center },
+  { key: "saltire", group: "Structure", label: "Saltire", hint: "both diagonals", test: (s) => s.xshape },
+  { key: "ankh", group: "Structure", label: "Ankh", hint: "full cross", test: (s) => s.cross },
+  { key: "portal", group: "Structure", label: "Portal", hint: "full border", test: (s) => s.frame },
+  { key: "kaleidoscope", group: "Symmetry", label: "Kaleidoscope", hint: "top-bottom mirror", test: (s) => s.mirrored },
+  { key: "wedge", group: "Symmetry", label: "Wedge", hint: "diagonal mirror", test: (s) => s.diagonal },
+  { key: "rosette", group: "Symmetry", label: "Rosette", hint: "full symmetry", test: (s) => s.mirrored && s.diagonal },
+];
+const SHAPE_BY_KEY = new Map(SHAPE_FILTERS.map((f) => [f.key, f]));
+
+// Canonical icons for filters that currently match nothing (rare shapes).
+const CANONICAL_SHAPES = {
+  void: makeGrid(() => 0),
+  monolith: makeGrid(() => 1),
+  ember: makeGrid((x, y) => (x === 4 && y === 4) || (x === 2 && y === 3) || (x === 6 && y === 5)),
+  rune: makeGrid((x, y) => (x === 4 && y % 2 === 0) || (x === 2 && y === 4) || (x === 6 && y === 4)),
+  relic: makeGrid((x, y) => !(x === 0 && y === 0) && !(x === 8 && y === 8) && !(x === 4 && y === 4)),
+  idol: makeGrid((x, y) => !(x === 4 && y === 4)),
+  sigil: makeGrid((x, y) => x >= 2 && x <= 6 && y >= 2 && y <= 6),
+  twin: makeGrid((x, y) => (x >= 1 && x <= 3 && y >= 1 && y <= 3) || (x >= 5 && x <= 7 && y >= 5 && y <= 7)),
+  constellation: makeGrid((x, y) => (x * 3 + y * 5) % 7 === 0),
+  ingot: makeGrid((x, y) => x >= 2 && x <= 6 && y >= 2 && y <= 6),
+  honeycomb: makeGrid((x, y) => (x % 2 === 0 || y % 2 === 0) && !(x === 4 && y === 4)),
+  sponge: makeGrid((x, y) => (x + y) % 3 !== 0),
+  ledger: makeGrid((x, y) => y === 4),
+  ladder: makeGrid((x, y) => y === 3 || y === 5),
+  pillar: makeGrid((x, y) => x === 1 || x === 7),
+  spine: makeGrid((x, y) => x === 4),
+  eye: makeGrid((x, y) => x === 4 && y === 4),
+  saltire: makeGrid((x, y) => x === y || x === 8 - y),
+  ankh: makeGrid((x, y) => x === 4 || y === 4),
+  portal: makeGrid((x, y) => x === 0 || x === 8 || y === 0 || y === 8),
+  kaleidoscope: makeGrid((x, y) => (y <= 4 ? (x + y) % 2 === 0 : (x + (8 - y)) % 2 === 0)),
+  wedge: makeGrid((x, y) => x === y || x === 8 - y || (x < y && x < 8 - y)),
+  rosette: makeGrid((x, y) => x === 4 || y === 4 || x === y || x === 8 - y),
+};
+
+const shapeCache = new Map();
+
+function shapeOf(hash) {
+  if (!hash || typeof hash !== "string") return null;
+  const cached = shapeCache.get(hash);
+  if (cached) return cached;
+  const bits = figureBits(hash);
+  while (bits.length < 45) bits.push(0);
+  const grid = Array.from({ length: 9 }, (_, y) => Array.from({ length: 9 }, (_, x) => bits[y * 5 + Math.min(x, 8 - x)]));
+  const visual = grid.reduce((sum, row) => sum + row.reduce((a, b) => a + b, 0), 0);
+  const seen = Array.from({ length: 9 }, () => Array(9).fill(false));
+  let components = 0;
+  for (let y = 0; y < 9; y += 1) {
+    for (let x = 0; x < 9; x += 1) {
+      if (seen[y][x] || !grid[y][x]) continue;
+      components += 1;
+      const stack = [[x, y]];
+      seen[y][x] = true;
+      while (stack.length) {
+        const [cx, cy] = stack.pop();
+        for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+          const nx = cx + dx;
+          const ny = cy + dy;
+          if (nx < 0 || ny < 0 || nx >= 9 || ny >= 9) continue;
+          if (seen[ny][nx] || !grid[ny][nx]) continue;
+          seen[ny][nx] = true;
+          stack.push([nx, ny]);
+        }
+      }
+    }
+  }
+  const seenEmpty = Array.from({ length: 9 }, () => Array(9).fill(false));
+  let holes = 0;
+  for (let y = 0; y < 9; y += 1) {
+    for (let x = 0; x < 9; x += 1) {
+      if (seenEmpty[y][x] || grid[y][x]) continue;
+      let touches = false;
+      const stack = [[x, y]];
+      seenEmpty[y][x] = true;
+      while (stack.length) {
+        const [cx, cy] = stack.pop();
+        if (cx === 0 || cy === 0 || cx === 8 || cy === 8) touches = true;
+        for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+          const nx = cx + dx;
+          const ny = cy + dy;
+          if (nx < 0 || ny < 0 || nx >= 9 || ny >= 9) continue;
+          if (seenEmpty[ny][nx] || grid[ny][nx]) continue;
+          seenEmpty[ny][nx] = true;
+          stack.push([nx, ny]);
+        }
+      }
+      if (!touches) holes += 1;
+    }
+  }
+  let fullRows = 0;
+  let fullCols = 0;
+  for (let y = 0; y < 9; y += 1) if (grid[y].every((v) => v === 1)) fullRows += 1;
+  for (let x = 0; x < 9; x += 1) if (grid.every((row) => row[x] === 1)) fullCols += 1;
+  const center = grid[4][4] === 1;
+  const centerBar = grid.every((row) => row[4] === 1);
+  let mirrored = true;
+  let diagonal = true;
+  for (let y = 0; y < 9; y += 1) {
+    for (let x = 0; x < 9; x += 1) {
+      if (grid[y][x] !== grid[8 - y][x]) mirrored = false;
+      if (grid[y][x] !== grid[x][y]) diagonal = false;
+    }
+  }
+  const cross = grid[4].every((v) => v === 1) && grid.every((row) => row[4] === 1);
+  let frame = true;
+  let xshape = true;
+  for (let i = 0; i < 9; i += 1) {
+    if (!grid[0][i] || !grid[8][i] || !grid[i][0] || !grid[i][8]) frame = false;
+    if (!grid[i][i] || !grid[i][8 - i]) xshape = false;
+  }
+  const shape = { grid, visual, components, holes, fullRows, fullCols, center, centerBar, mirrored, diagonal, cross, frame, xshape };
+  shapeCache.set(hash, shape);
+  return shape;
+}
+
+function shapeTest(key, item) {
+  const def = SHAPE_BY_KEY.get(key);
+  if (!def) return true;
+  const shape = shapeOf(item?.block?.id);
+  return shape ? def.test(shape) : false;
+}
+
+function shapeMatches(def) {
+  return made.filter((item) => {
+    const shape = shapeOf(item.block?.id);
+    return shape && def.test(shape);
+  });
+}
+
+function shapeIcon(grid, px = 34) {
+  let cells = "";
+  for (let y = 0; y < 9; y += 1) {
+    for (let x = 0; x < 9; x += 1) {
+      if (grid[y][x]) cells += `<rect x="${x}" y="${y}" width="1" height="1"/>`;
+    }
+  }
+  return `<svg class="shape-svg" viewBox="0 0 9 9" width="${px}" height="${px}" aria-hidden="true"><rect class="shape-bg" width="9" height="9"/><g class="shape-cells">${cells}</g></svg>`;
+}
+
 function specialLabel(key) {
+  if (key.startsWith("shape:")) {
+    const def = SHAPE_BY_KEY.get(key.slice(6));
+    return def ? def.label : "Shape";
+  }
   const def = SPECIAL_BY_KEY.get(key);
   return def ? def.label : "Special";
 }
@@ -1689,8 +1863,9 @@ function adjustSpecialCounts(context, data) {
   return { counts, examples };
 }
 
-function specialDialogHtml(context) {
-  const active = context === "free" ? freeSpecial : special;
+let specialTab = "numbers";
+
+function numericGridHtml(active) {
   const cards = SPECIAL_FILTERS.map((f) => {
     const on = active === f.key || specialPreviewKey === f.key;
     return `<button type="button" class="special-card${on ? " on" : ""}" data-special="${f.key}">
@@ -1699,16 +1874,64 @@ function specialDialogHtml(context) {
       <span class="special-eg">${f.example || ""}</span>
     </button>`;
   }).join("");
-  const preview = specialPreviewKey
-    ? `<div class="special-preview" id="special-preview"><span class="special-preview-label">${SPECIAL_BY_KEY.get(specialPreviewKey)?.label || ""}</span> <span class="special-preview-list">…</span></div>`
-    : "";
+  return `<div class="special-grid">${cards}</div>`;
+}
+
+function shapeGridHtml(active) {
+  const groups = ["Density", "Topology", "Structure", "Symmetry"];
+  return groups.map((group) => {
+    const cards = SHAPE_FILTERS.filter((f) => f.group === group).map((f) => {
+      const key = `shape:${f.key}`;
+      const on = active === key || specialPreviewKey === key;
+      const matches = shapeMatches(f);
+      const sample = matches[0] ? shapeOf(matches[0].block.id) : null;
+      const icon = shapeIcon(sample ? sample.grid : CANONICAL_SHAPES[f.key]);
+      return `<button type="button" class="special-card shape-card${on ? " on" : ""}" data-special="${key}">
+        <span class="shape-icon">${icon}</span>
+        <span class="special-name">${f.label}</span>
+        <span class="special-count">${matches.length}</span>
+        <span class="special-eg">${f.hint}</span>
+      </button>`;
+    }).join("");
+    return `<div class="special-group"><h4 class="special-group-title">${group}</h4><div class="special-grid">${cards}</div></div>`;
+  }).join("");
+}
+
+function shapePreviewHtml() {
+  if (!specialPreviewKey || !specialPreviewKey.startsWith("shape:")) return "";
+  const def = SHAPE_BY_KEY.get(specialPreviewKey.slice(6));
+  if (!def) return "";
+  const matches = shapeMatches(def).slice(0, 3);
+  const list = matches.length
+    ? matches.map((item) => {
+        const shape = shapeOf(item.block.id);
+        return `<span class="special-preview-shape">${shapeIcon(shape.grid, 28)}<span class="special-preview-height">${Number(item.height).toLocaleString("en-US", { useGrouping: false })}.seal</span></span>`;
+      }).join("")
+    : `<span class="special-preview-empty">No match in this list.</span>`;
+  return `<div class="special-preview"><span class="special-preview-label">${def.label}</span> ${list}</div>`;
+}
+
+function specialDialogHtml(context) {
+  const isMade = context !== "free";
+  const active = isMade ? special : freeSpecial;
+  const showShapes = isMade && specialTab === "shapes";
+  const tabs = isMade ? `
+    <div class="special-tabs" role="tablist" aria-label="Special filters">
+      <button type="button" class="chip${specialTab === "numbers" ? " on" : ""}" data-special-tab="numbers" role="tab" aria-selected="${specialTab === "numbers" ? "true" : "false"}">Numbers</button>
+      <button type="button" class="chip${specialTab === "shapes" ? " on" : ""}" data-special-tab="shapes" role="tab" aria-selected="${specialTab === "shapes" ? "true" : "false"}">Shapes</button>
+    </div>` : "";
+  const grid = showShapes ? shapeGridHtml(active) : numericGridHtml(active);
+  const preview = showShapes ? shapePreviewHtml() : (specialPreviewKey
+    ? `<div class="special-preview" id="special-preview"><span class="special-preview-label">${specialLabel(specialPreviewKey)}</span> <span class="special-preview-list">…</span></div>`
+    : "");
   const apply = specialPreviewKey
-    ? `<button type="button" class="inscribe inscribe-primary" id="special-apply">Apply ${SPECIAL_BY_KEY.get(specialPreviewKey)?.label || ""}</button>`
+    ? `<button type="button" class="inscribe inscribe-primary" id="special-apply">Apply ${specialLabel(specialPreviewKey)}</button>`
     : "";
   return `
     <h3 id="special-dialog-title">Special filters</h3>
-    <p class="facts">Show only the seals whose block height matches a pattern.</p>
-    <div class="special-grid">${cards}</div>
+    <p class="facts">${showShapes ? "Show only the seals whose picture has a given shape." : "Show only the seals whose block height matches a pattern."}</p>
+    ${tabs}
+    ${grid}
     ${preview}
     <div class="inscribe-actions">
       ${apply}
@@ -1719,6 +1942,7 @@ function specialDialogHtml(context) {
 
 function renderSpecialDialog(context) {
   specialDialogBody.innerHTML = specialDialogHtml(context);
+  if (context !== "free" && specialTab === "shapes") return;
   requestSpecialCounts(context, (data) => {
     const adjusted = adjustSpecialCounts(context, data);
     for (const f of SPECIAL_FILTERS) {
@@ -1754,12 +1978,20 @@ function applySpecial(key) {
 function openSpecialDialog(context) {
   specialContext = context;
   specialPreviewKey = null;
+  specialTab = context !== "free" && special.startsWith("shape:") ? "shapes" : "numbers";
   renderSpecialDialog(context);
   if (!specialDialog.open) specialDialog.showModal();
   document.querySelector("#special-dialog-close").focus();
 }
 
 specialDialogBody?.addEventListener("click", (event) => {
+  const tab = event.target.closest("[data-special-tab]");
+  if (tab) {
+    specialTab = tab.dataset.specialTab;
+    specialPreviewKey = null;
+    renderSpecialDialog(specialContext);
+    return;
+  }
   if (event.target.closest("#special-apply")) {
     applySpecial(specialPreviewKey);
     return;
