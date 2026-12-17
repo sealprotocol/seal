@@ -3379,7 +3379,6 @@ inscribeDialogBody.addEventListener("click", async (event) => {
 
 // --- Unfinished inscriptions: rebroadcast saved raw transactions ---
 
-const inscribePending = document.querySelector("#inscribe-pending");
 
 async function inscribeTxStatus(network, txid) {
   if (!txid) return { confirmed: false };
@@ -3396,101 +3395,7 @@ async function inscribeTxStatus(network, txid) {
   }
 }
 
-function paintPending(target, record, net, commitStatus, mod) {
-  if (!target) return;
-  const state = commitStatus.confirmed ? "commit confirmed, reveal pending" : "commit pending";
-  target.hidden = false;
-  target.innerHTML = `Inscription ${escapeText(record.text || "")} · ${state}. `
-    + `<button type="button" class="chip" data-pending="bump">Bump fee</button> `
-    + `<button type="button" class="chip" data-pending="rebroadcast">Rebroadcast</button>`;
-  const rebroadcast = target.querySelector('[data-pending="rebroadcast"]');
-  rebroadcast?.addEventListener("click", async () => {
-    rebroadcast.disabled = true;
-    rebroadcast.textContent = "Broadcasting…";
-    try {
-      await mod.broadcast(record.commitHex, net);
-      await mod.broadcast(record.revealHex, net);
-      target.textContent = "Rebroadcast sent.";
-      setTimeout(() => { target.hidden = true; }, 4000);
-    } catch (error) {
-      rebroadcast.disabled = false;
-      rebroadcast.textContent = "Rebroadcast";
-      target.textContent = `Could not rebroadcast: ${error.message}`;
-    }
-  });
-  const bump = target.querySelector('[data-pending="bump"]');
-  bump?.addEventListener("click", async () => {
-    bump.disabled = true;
-    bump.textContent = "Bumping…";
-    try {
-      const oldRate = Number(record.revealFee) / Math.max(1, Number(record.revealVsize)) || Number(nextFeeRate) || 1;
-      const rate = Math.max(1, Math.round(Math.max(oldRate * 2, Number(feeRates.fast) || 1, 1) * 10) / 10);
-      if (commitStatus.confirmed) {
-        const reveal = await mod.bumpReveal(record, record.commitTxid, rate);
-        await mod.broadcast(reveal.hex, net);
-        mod.savePending({ ...record, revealTxid: reveal.txid, revealHex: reveal.hex, revealFee: reveal.fee, revealVsize: reveal.vsize });
-        target.textContent = `Reveal replaced at ${rate} sat/vB (${reveal.txid.slice(0, 10)}…).`;
-      } else {
-        if (!connected) throw new Error("Reconnect the wallet to sign the replacement commit.");
-        if (!Array.isArray(record.utxos) || !record.utxos.length) throw new Error("Coin data missing; use Rebroadcast instead.");
-        const plan = await mod.planInscription({
-          contents: record.contents || [record.content],
-          contentType: record.contentType,
-          paymentAddress: record.paymentAddress,
-          paymentPubkey: record.paymentPubkey,
-          ordinalsAddress: record.ordinalsAddress,
-          feeRate: rate,
-          utxos: record.utxos,
-          network: net,
-          feeSats: 0,
-          feeAddress: "",
-        });
-        const signed = await signPsbt(connected.id, plan.commitPsbtBase64, {
-          address: record.paymentAddress,
-          indices: Array.from({ length: plan.inputCount }, (_, i) => i),
-          network: net,
-        });
-        const commit = await mod.finalizeCommit(signed);
-        const reveal = await mod.buildReveal(plan, commit.txid);
-        mod.savePending({ ...plan, commitTxid: commit.txid, commitHex: commit.hex, revealTxid: reveal.txid, revealHex: reveal.hex, wallet: connected.id });
-        await mod.broadcast(commit.hex, net);
-        await mod.broadcast(reveal.hex, net);
-        mod.clearPending(record.commitTxid);
-        target.textContent = `Replacement commit sent at ${rate} sat/vB (${commit.txid.slice(0, 10)}…).`;
-      }
-      setTimeout(() => { renderPending(); }, 1500);
-    } catch (error) {
-      bump.disabled = false;
-      bump.textContent = "Bump fee";
-      target.textContent = `Could not bump: ${error.message}`;
-    }
-  });
-}
 
-async function renderPending() {
-  const mod = await import("./inscribe.js?v=12");
-  let records = [];
-  try { records = Object.values(mod.loadPending()); } catch { records = []; }
-  const targets = [document.querySelector("#inscribe-dialog-pending")].filter(Boolean);
-  if (!targets.length) return;
-  const hideAll = () => { for (const t of targets) { t.hidden = true; t.innerHTML = ""; } };
-  if (!records.length) { hideAll(); return; }
-  const record = records[records.length - 1];
-  const net = record.network || "mainnet";
-  const [commitStatus, revealStatus] = await Promise.all([
-    inscribeTxStatus(net, record.commitTxid),
-    inscribeTxStatus(net, record.revealTxid),
-  ]);
-  if (revealStatus.confirmed) {
-    if (commitStatus.confirmed) mod.clearPending(record.commitTxid);
-    hideAll();
-    return;
-  }
-  for (const target of targets) paintPending(target, record, net, commitStatus, mod);
-  setTimeout(() => { if (targets.some((t) => !t.hidden)) renderPending(); }, 60000);
-}
-
-renderPending();
 
 // --- Recent inscriptions: a local log shown inside the Inscribe modal ---
 
@@ -3508,24 +3413,38 @@ function historyWalletLabel(id) {
   return provider ? provider.name : "";
 }
 
-function historyMiniHtml(list, limit = 6, walletId = "", address = "") {
+function historyMiniHtml(list, limit = 6, walletId = "", address = "", pending = null, commitConfirmed = false) {
   const items = list.slice(-limit).reverse();
   const label = historyWalletLabel(walletId);
-  const who = [label, address ? shortAddress(address) : ""].filter(Boolean).join(" · ");
-  const title = who ? `Recent inscriptions · ${escapeText(who)}` : "Recent inscriptions";
-  const body = items.length
-    ? `<ul class="inscribe-history-list">
-      ${items.map((item) => {
-        const id = item.revealTxid ? `${item.revealTxid}i${Number(item.inscriptionIndex) || 0}` : "";
-        const link = id
-          ? `<a class="seal-id" href="https://ordinals.com/inscription/${encodeURIComponent(id)}" target="_blank" rel="noopener noreferrer">${escapeText(shortId(id))}</a>`
-          : "";
-        return `<li><span class="mono">${escapeText(item.text || `${item.height}.seal`)}</span> ${link} <small>${escapeText(historyTime(item.at))}</small></li>`;
-      }).join("")}
-    </ul>`
+  const who = [label, address ? shortAddress(address) : ""].filter(Boolean).join(" \u00b7 ");
+  const title = who ? `Recent inscriptions \u00b7 ${escapeText(who)}` : "Recent inscriptions";
+  const state = commitConfirmed ? "commit confirmed, reveal pending" : "commit pending";
+  const controls = ` <span class="pending-state">\u00b7 ${state}</span> <button type="button" class="chip chip-mini" data-pending-bump>Bump</button> <button type="button" class="chip chip-mini" data-pending-rebroadcast>Rebroadcast</button>`;
+  let matched = false;
+  const rows = items.map((item) => {
+    const id = item.revealTxid ? `${item.revealTxid}i${Number(item.inscriptionIndex) || 0}` : "";
+    const link = id
+      ? `<a class="seal-id" href="https://ordinals.com/inscription/${encodeURIComponent(id)}" target="_blank" rel="noopener noreferrer">${escapeText(shortId(id))}</a>`
+      : "";
+    const isPending = Boolean(pending && item.commitTxid && item.commitTxid === pending.commitTxid);
+    if (isPending) matched = true;
+    return `<li><span class="mono">${escapeText(item.text || `${item.height}.seal`)}</span> ${link} <small>${escapeText(historyTime(item.at))}</small>${isPending ? controls : ""}</li>`;
+  });
+  if (pending && !matched) {
+    const id = pending.revealTxid ? `${pending.revealTxid}i0` : "";
+    const link = id
+      ? `<a class="seal-id" href="https://ordinals.com/inscription/${encodeURIComponent(id)}" target="_blank" rel="noopener noreferrer">${escapeText(shortId(id))}</a>`
+      : "";
+    rows.unshift(`<li><span class="mono">${escapeText(pending.text || "")}</span> ${link}${controls}</li>`);
+  }
+  const body = rows.length
+    ? `<ul class="inscribe-history-list">${rows.join("")}</ul>`
     : `<p class="facts">No inscriptions yet for this wallet on this device.</p>`;
-  return `<div id="inscribe-dialog-pending" class="inscribe-pending-inline" hidden></div><h4 class="inscribe-mini-title">${title}</h4>${body}`;
+  return `<h4 class="inscribe-mini-title">${title}</h4>${body}`;
 }
+
+let pendingRecord = null;
+let pendingCommitConfirmed = false;
 
 async function renderHistory() {
   const mod = await import("./inscribe.js?v=12");
@@ -3538,8 +3457,6 @@ async function renderHistory() {
   } catch {
     // localStorage is optional here.
   }
-  // A history is per account (address), so two accounts of the same seed stay
-  // separate. Legacy entries without an address are attached to this account.
   if (address) {
     let changed = false;
     all = all.map((item) => {
@@ -3554,11 +3471,115 @@ async function renderHistory() {
   const list = address
     ? all.filter((item) => item.address === address)
     : walletId ? all.filter((item) => item.wallet === walletId) : all;
-  if (freeHistory) freeHistory.hidden = !list.length;
+  let pending = null;
+  let commitConfirmed = false;
+  try {
+    const records = Object.values(mod.loadPending());
+    if (records.length) {
+      pending = records[records.length - 1];
+      const net = pending.network || "mainnet";
+      const [commitStatus, revealStatus] = await Promise.all([
+        inscribeTxStatus(net, pending.commitTxid),
+        inscribeTxStatus(net, pending.revealTxid),
+      ]);
+      if (revealStatus.confirmed) {
+        if (commitStatus.confirmed) mod.clearPending(pending.commitTxid);
+        pending = null;
+      } else {
+        commitConfirmed = Boolean(commitStatus.confirmed);
+      }
+    }
+  } catch {
+    pending = null;
+  }
+  pendingRecord = pending;
+  pendingCommitConfirmed = commitConfirmed;
+  if (freeHistory) freeHistory.hidden = !(list.length || pending);
   const box = document.querySelector("#inscribe-dialog-history");
-  if (box) box.innerHTML = historyMiniHtml(list, 6, walletId, address);
-  renderPending();
+  if (box) box.innerHTML = historyMiniHtml(list, 6, walletId, address, pending, commitConfirmed);
 }
+
+async function bumpPending(button) {
+  if (!pendingRecord) return;
+  const mod = await import("./inscribe.js?v=12");
+  const record = pendingRecord;
+  const net = record.network || "mainnet";
+  const label = button.textContent;
+  button.disabled = true;
+  button.textContent = "Bumping…";
+  try {
+    const oldRate = Number(record.revealFee) / Math.max(1, Number(record.revealVsize)) || Number(nextFeeRate) || 1;
+    const rate = Math.max(1, Math.round(Math.max(oldRate * 2, Number(feeRates.fast) || 1, 1) * 10) / 10);
+    if (pendingCommitConfirmed) {
+      const reveal = await mod.bumpReveal(record, record.commitTxid, rate);
+      await mod.broadcast(reveal.hex, net);
+      mod.savePending({ ...record, revealTxid: reveal.txid, revealHex: reveal.hex, revealFee: reveal.fee, revealVsize: reveal.vsize });
+    } else {
+      if (!connected) throw new Error("Reconnect the wallet to sign the replacement commit.");
+      if (!Array.isArray(record.utxos) || !record.utxos.length) throw new Error("Coin data missing; use Rebroadcast.");
+      const plan = await mod.planInscription({
+        contents: record.contents || [record.content],
+        contentType: record.contentType,
+        paymentAddress: record.paymentAddress,
+        paymentPubkey: record.paymentPubkey,
+        ordinalsAddress: record.ordinalsAddress,
+        feeRate: rate,
+        utxos: record.utxos,
+        network: net,
+        feeSats: 0,
+        feeAddress: "",
+      });
+      const signed = await signPsbt(connected.id, plan.commitPsbtBase64, {
+        address: record.paymentAddress,
+        indices: Array.from({ length: plan.inputCount }, (_, i) => i),
+        network: net,
+      });
+      const commit = await mod.finalizeCommit(signed);
+      const reveal = await mod.buildReveal(plan, commit.txid);
+      mod.savePending({ ...plan, commitTxid: commit.txid, commitHex: commit.hex, revealTxid: reveal.txid, revealHex: reveal.hex, wallet: connected.id });
+      await mod.broadcast(commit.hex, net);
+      await mod.broadcast(reveal.hex, net);
+      mod.clearPending(record.commitTxid);
+    }
+    renderHistory();
+  } catch (error) {
+    button.disabled = false;
+    button.textContent = label;
+    const note = document.createElement("span");
+    note.className = "pending-error";
+    note.textContent = ` · ${error.message}`;
+    button.after(note);
+  }
+}
+
+async function rebroadcastPending(button) {
+  if (!pendingRecord) return;
+  const mod = await import("./inscribe.js?v=12");
+  const record = pendingRecord;
+  const net = record.network || "mainnet";
+  const label = button.textContent;
+  button.disabled = true;
+  button.textContent = "Sending…";
+  try {
+    await mod.broadcast(record.commitHex, net);
+    await mod.broadcast(record.revealHex, net);
+    button.textContent = "Sent";
+    setTimeout(() => { renderHistory(); }, 1500);
+  } catch {
+    button.disabled = false;
+    button.textContent = label;
+  }
+}
+
+inscribeDialogBody.addEventListener("click", async (event) => {
+  const bump = event.target.closest("[data-pending-bump]");
+  if (bump) {
+    await bumpPending(bump);
+    return;
+  }
+  const rebroadcast = event.target.closest("[data-pending-rebroadcast]");
+  if (rebroadcast) await rebroadcastPending(rebroadcast);
+});
 
 renderHistory();
 

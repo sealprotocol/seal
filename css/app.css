@@ -1284,6 +1284,10 @@ body.has-tray { padding-bottom: 72px; }
   color: var(--muted);
 }
 .inscribe-pending-inline .chip { margin-left: 4px; }
+.inscribe-history-list .chip-mini { padding: 1px 6px; font-size: 11px; margin-left: 4px; }
+.pending-state { color: var(--orange); font-size: 11px; }
+.pending-error { color: var(--red); font-size: 11px; }
+
 
 
 /* Inscribe dialog: the market dropdown (UniSat, Ordinals Wallet, Satflow, OKX). */
