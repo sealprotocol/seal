@@ -4,8 +4,9 @@
 
 import { bitmapSvg, bitmapLayout, logTxSize } from "./bitmap.js?v=7";
 import { glyphSvg } from "./glyph.js?v=11";
-import { allWallets, availableWallets, clearConnection, connectWallet, isMobileDevice, loadConnection, saveConnection, signMessage } from "./wallet.js?v=19";
+import { allWallets, availableWallets, clearConnection, connectWallet, getAddresses, isMobileDevice, loadConnection, saveConnection, signMessage, signPsbt } from "./wallet.js?v=19";
 import { listingKind, loadListings, loadBtcPrice, usdForSats, postJson, listMessage, cancelMessage } from "./market-lib.js?v=5";
+import { buildSellPsbt, buildBuyPsbt, finalizeBuyPsbt } from "./sale.js?v=1";
 import { SPECIAL_FILTERS, SHAPE_FILTERS, SHAPE_BY_KEY, CANONICAL_SHAPES, shapeOf, shapeMatches, shapeIcon, specialLabel, rings } from "./filters.js?v=1";
 
 const marketMade = document.querySelector("#market-made");
@@ -863,6 +864,45 @@ function btcLabel(value) {
   return `${text} BTC`;
 }
 
+// --- Sale helpers: satpoint, network, PSBT normalization ---
+
+function networkOf(address) {
+  return /^(tb|bcrt)/i.test(String(address || "")) ? "testnet3" : "mainnet";
+}
+
+function fromHex(hex) {
+  const clean = String(hex).replace(/^0x/, "");
+  const out = new Uint8Array(clean.length / 2);
+  for (let i = 0; i < out.length; i += 1) out[i] = parseInt(clean.slice(i * 2, i * 2 + 2), 16);
+  return out;
+}
+
+function b64encode(bytes) {
+  let s = "";
+  for (const b of bytes) s += String.fromCharCode(b);
+  return btoa(s);
+}
+
+// Wallets return the signed PSBT as base64 (Xverse) or hex (UniSat/Leather).
+// Normalize to base64 so the buyer can parse it.
+function toBase64Psbt(signed) {
+  if (typeof signed !== "string") return signed;
+  if (/^[0-9a-fA-F]+$/.test(signed) && signed.length % 2 === 0) return b64encode(fromHex(signed));
+  return signed;
+}
+
+// The inscription's current outpoint (txid:vout:offset) and value, through the
+// server-side UniSat proxy (token hidden, same origin).
+async function fetchSatpoint(id) {
+  const response = await fetch(`/api/unisat/v1/indexer/inscription/info/${encodeURIComponent(id)}`, { signal: AbortSignal.timeout(20000) });
+  if (!response.ok) throw new Error(`satpoint ${response.status}`);
+  const data = await response.json();
+  const utxo = data?.data?.utxo;
+  if (!utxo || utxo.isSpent) throw new Error("The inscription is spent or not found.");
+  const offset = Number(utxo.inscriptions?.[0]?.offset || 0);
+  return { txid: utxo.txid, vout: Number(utxo.vout), offset, value: Number(utxo.satoshi), address: utxo.address };
+}
+
 function listingFor(kind, height) {
   return activeListings().find((entry) => listingKind(entry) === kind && Number(entry.height) === Number(height)) || null;
 }
@@ -973,6 +1013,9 @@ function bitmapActionHtml(height, addresses) {
   const best = candidates[0];
   const mine = candidates.some((item) => item.mine);
   if (best && !mine) {
+    if (best.market === ".seal market" && bitmapListing?.psbt) {
+      return `<button type="button" class="list-link listed" data-buy="bitmap:${height}" title="Buy on .seal market">Buy · ${btcLabel(best.price)}</button>`;
+    }
     const external = best.market !== ".seal market";
     return `<a class="list-link listed" href="${best.href}"${external ? ' target="_blank" rel="noopener"' : ""} title="Buy on ${best.market}">Buy · ${btcLabel(best.price)}</a>`;
   }
@@ -995,7 +1038,8 @@ function sealActionHtml(height, addresses) {
   }
   if (sealListing) {
     if (addresses.has(sealListing.seller)) return `<a class="list-link" href="/market.html" title="Your listing">Listed by you</a>`;
-    return `<a class="list-link listed" href="/market.html" title="Buy on .seal market">Buy · ${btcLabel(sealListing.price)}</a>`;
+    if (sealListing.psbt) return `<button type="button" class="list-link listed" data-buy="seal:${height}" title="Buy on .seal market">Buy · ${btcLabel(sealListing.price)}</button>`;
+    return `<span class="wb-label">Not for sale</span>`;
   }
   return `<span class="wb-label">Not for sale</span>`;
 }
@@ -1255,6 +1299,124 @@ infoDialog.addEventListener("click", (event) => {
   if (event.target === infoDialog) infoDialog.close();
 });
 document.querySelector("#info-dialog-close").addEventListener("click", () => infoDialog.close());
+infoDialogBody.addEventListener("click", (event) => {
+  const buyButton = event.target.closest("[data-buy]");
+  if (!buyButton) return;
+  const [kind, h] = buyButton.dataset.buy.split(":");
+  infoDialog.close();
+  openBuyDialog(kind, Number(h));
+});
+
+// --- Buy dialog: complete the seller's PSBT and broadcast one transaction ---
+
+const buyDialog = document.querySelector("#buy-dialog");
+const buyDialogBody = document.querySelector("#buy-dialog-body");
+let buyDialogKind = "seal";
+let buyDialogHeight = null;
+
+async function marketFeeRate() {
+  try {
+    const data = await mempoolGet("/v1/fees/recommended", false);
+    return Math.max(1, Number(data.halfHourFee) || Number(data.fastestFee) || 10);
+  } catch {
+    return 10;
+  }
+}
+
+function openBuyDialog(kind, height) {
+  const listing = listingFor(kind, height);
+  if (!listing || !listing.psbt) return;
+  buyDialogKind = kind;
+  buyDialogHeight = Number(height);
+  const seal = kind === "seal" ? sealByHeight(height) : null;
+  const picture = kind === "seal" && seal
+    ? (storedBlock(seal) ? glyphImage(storedBlock(seal)) : "")
+    : (bitmapSvgCache.has(height) ? dataImage(bitmapSvgCache.get(height), `${height}.bitmap.svg`) : bitmapGlyph(height));
+  buyDialogBody.innerHTML = `
+    <div class="seal-dialog-top">
+      ${picture}
+      <div>
+        <h3 id="buy-dialog-title">${height}.${kind}</h3>
+        <p class="facts">Price ${btcLabel(listing.price)}</p>
+        <p class="mono muted">Seller ${escapeText(shortAddress(listing.seller))}</p>
+      </div>
+    </div>
+    <p class="facts">The buyer pays the price and receives the same inscription, in one transaction. The seller's signature is already in the listing; your wallet signs the rest.</p>
+    <p class="result" id="buy-status" role="status"></p>
+    <div class="inscribe-actions">
+      <button type="button" class="inscribe inscribe-primary" id="buy-confirm">Buy for ${btcLabel(listing.price)}</button>
+      <button type="button" class="chip" id="buy-cancel">Cancel</button>
+    </div>
+  `;
+  if (!buyDialog.open) buyDialog.showModal();
+  document.querySelector("#buy-dialog-close").focus();
+}
+
+async function doBuy(kind, height, button) {
+  const listing = listingFor(kind, height);
+  if (!listing || !listing.psbt) return;
+  const status = buyDialogBody.querySelector("#buy-status");
+  const setStatus = (cls, text) => { if (status) { status.className = cls; status.textContent = text; } };
+  if (!connected) { setStatus("result bad", "Connect a wallet first."); return; }
+  button.disabled = true;
+  const label = button.textContent;
+  button.textContent = "Preparing…";
+  try {
+    const addrs = await getAddresses(connected.id);
+    const buyerAddress = addrs.payment.address;
+    const buyerPubkey = addrs.payment.pubkey || "";
+    const buyerTokenReceiveAddress = addrs.ordinals.address;
+    const network = networkOf(buyerAddress);
+    const satpoint = await fetchSatpoint(listing.id);
+    if (`${satpoint.txid}:${satpoint.vout}:${satpoint.offset}` !== listing.satpoint) {
+      throw new Error("The listing is stale: the inscription moved. Ask the seller to relist.");
+    }
+    const mod = await import("./inscribe.js?v=12");
+    const utxos = await mod.fetchUtxos(buyerAddress, network);
+    if (utxos.length < 3) throw new Error("Not enough coins in the payment address.");
+    const sorted = [...utxos].sort((a, b) => a.value - b.value);
+    const dummyUtxos = sorted.slice(0, 2);
+    const paymentUtxos = sorted.slice(2);
+    setStatus("result", "Building the purchase…");
+    const feeRate = await marketFeeRate();
+    const buyPsbt = await buildBuyPsbt({
+      inscription: satpoint,
+      sellerAddress: listing.seller,
+      price: Number(listing.price),
+      buyerAddress,
+      buyerPubkey,
+      buyerTokenReceiveAddress,
+      dummyUtxos,
+      paymentUtxos,
+      feeRate,
+      network,
+    });
+    setStatus("result", "Sign in your wallet…");
+    const indices = Array.from({ length: 2 + paymentUtxos.length }, (_, i) => i).filter((i) => i !== 2);
+    const signed = await signPsbt(connected.id, buyPsbt, { address: buyerAddress, indices, network });
+    setStatus("result", "Finalizing…");
+    const { hex, txid } = await finalizeBuyPsbt({ signedBuyPsbt: toBase64Psbt(signed), sellPsbt: listing.psbt, network });
+    setStatus("result", "Broadcasting…");
+    await mod.broadcast(hex, network);
+    setStatus("result", `Bought ${height}.${kind}. Tx ${txid}`);
+    button.textContent = "Bought";
+    await reloadListings();
+  } catch (error) {
+    setStatus("result bad", `Could not buy: ${error.message}`);
+    button.disabled = false;
+    button.textContent = label;
+  }
+}
+
+buyDialog.addEventListener("click", (event) => {
+  if (event.target === buyDialog) buyDialog.close();
+});
+document.querySelector("#buy-dialog-close").addEventListener("click", () => buyDialog.close());
+buyDialogBody.addEventListener("click", (event) => {
+  if (event.target.closest("#buy-cancel")) { buyDialog.close(); return; }
+  const confirm = event.target.closest("#buy-confirm");
+  if (confirm) doBuy(buyDialogKind, buyDialogHeight, confirm);
+});
 
 // --- List dialog: list a seal or a bitmap for sale (same as the home page) ---
 
@@ -1420,8 +1582,19 @@ listDialogBody.addEventListener("submit", async (event) => {
   setListBusy(button, "Signing…");
   try {
     const signature = await signMessage(connected.id, address, listMessage(kind, height, price, timestamp));
+    setListBusy(button, "Building the sale…");
+    const inscriptionId = kind === "bitmap" ? yourBitmaps.get(height)?.id : sealByHeight(height)?.id;
+    if (!inscriptionId) throw new Error("The inscription id is missing.");
+    const satpoint = await fetchSatpoint(inscriptionId);
+    if (satpoint.address && satpoint.address !== address) throw new Error("The inscription is not held at this address.");
+    const addrs = await getAddresses(connected.id);
+    const sellerPubkey = addrs?.ordinals?.pubkey || "";
+    const network = networkOf(address);
+    const sellPsbt = await buildSellPsbt({ inscription: satpoint, sellerAddress: address, sellerPubkey, price, network });
+    setListBusy(button, "Signing the sale…");
+    const signed = await signPsbt(connected.id, sellPsbt, { address, indices: [0], sighashTypes: [0x83], network });
     setListBusy(button, "Saving…");
-    const payload = { kind, height, price, address, timestamp, signature };
+    const payload = { kind, height, price, address, timestamp, signature, psbt: toBase64Psbt(signed), satpoint: `${satpoint.txid}:${satpoint.vout}:${satpoint.offset}` };
     if (kind === "bitmap") payload.id = yourBitmaps.get(height)?.id || "";
     await postJson("/api/list", payload);
     await reloadListings();
@@ -1489,6 +1662,12 @@ yourWallet.addEventListener("click", (event) => {
   const listBitmap = event.target.closest("[data-list-bitmap]");
   if (listBitmap) {
     openListDialog("bitmap", Number(listBitmap.dataset.listBitmap));
+    return;
+  }
+  const buyButton = event.target.closest("[data-buy]");
+  if (buyButton) {
+    const [kind, h] = buyButton.dataset.buy.split(":");
+    openBuyDialog(kind, Number(h));
     return;
   }
   if (event.target.closest("a")) return;
