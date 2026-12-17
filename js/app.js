@@ -12,6 +12,11 @@ const MEMPOOLS = [
 // Network for the inscribe flow. Default mainnet; override with ?net=signet
 // (or testnet4 / testnet3) to test against a Bitcoin testnet.
 const INSCRIBE_NET = (() => {
+  // Mainnet only on the public site: the ?net= override works on dev/localhost,
+  // so nobody can end up inscribing on a testnet from sealprotocol.art.
+  const host = location.hostname;
+  const testable = host === "dev.sealprotocol.art" || host === "localhost" || host === "127.0.0.1";
+  if (!testable) return "mainnet";
   try {
     const n = new URLSearchParams(location.search).get("net");
     return ["mainnet", "signet", "testnet4", "testnet3"].includes(n) ? n : "mainnet";
