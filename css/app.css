@@ -668,8 +668,9 @@ button.chip.on {
 .made-tools[hidden] { display: none !important; }
 
 .gallery.list {
-  display: flex;
-  flex-direction: column;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+  gap: 12px;
 }
 
 .seal {
