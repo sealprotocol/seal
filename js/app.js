@@ -377,6 +377,7 @@ let made = [];
 let madeState = "loading";
 let pairHeights = new Set();
 let filter = "all";
+let special = "all";
 let view = "grid";
 let page = 1;
 let shownSize = 24;
@@ -444,7 +445,7 @@ function filtered(query) {
     if (query && String(item.height) === query) return true;
     if (filter === "pair" && !pairHeights.has(Number(item.height))) return false;
     if (filter.startsWith("era:") && String(rings(item.height)) !== filter.slice(4)) return false;
-    if (filter.startsWith("special:") && !specialTest(filter.slice(8), Number(item.height))) return false;
+    if (special !== "all" && !specialTest(special, Number(item.height))) return false;
     if (query && !String(item.height).startsWith(query)) return false;
     return true;
   });
@@ -692,7 +693,6 @@ const FILTER_LABELS = {
 function filterLabel(value) {
   if (value.startsWith("era:")) return `${value.slice(4)} circles`;
   if (value.startsWith("recent:")) return `Last ${value.slice(7)}`;
-  if (value.startsWith("special:")) return specialLabel(value.slice(8));
   return FILTER_LABELS[value] || "All";
 }
 
@@ -1072,6 +1072,9 @@ function inscribeHref(height) {
 const FREE_CAP = 25;
 const freeFrom = document.querySelector("#free-from");
 const freeCircles = document.querySelector("#free-circles");
+const freeFilter = document.querySelector("#free-filter");
+const freeFilterToggle = document.querySelector("#free-filter-toggle");
+const freeFilterMenu = document.querySelector("#free-filter-menu");
 const freeNote = document.querySelector("#free-note");
 const freeSummary = document.querySelector("#free-summary");
 const freeClear = document.querySelector("#free-clear");
@@ -1476,17 +1479,51 @@ document.querySelector("#free-form")?.addEventListener("submit", (event) => {
   applyFreeStart();
 });
 
+function freeEraLabel(value) {
+  if (value === "all") return "All";
+  return `${value} circle${value === "1" ? "" : "s"}`;
+}
+
+function setFreeFilterMenu(open) {
+  freeFilterMenu.hidden = !open;
+  freeFilterToggle.setAttribute("aria-expanded", open ? "true" : "false");
+  if (open) placeMenu(freeFilterToggle, freeFilterMenu);
+}
+
+function paintFreeFilter() {
+  const on = freeEra !== "all";
+  freeFilterToggle.classList.toggle("on", on);
+  freeFilterToggle.setAttribute("aria-pressed", on ? "true" : "false");
+  freeFilterToggle.innerHTML = `${freeEraLabel(freeEra)} <span class="caret" aria-hidden="true">▾</span>`;
+  for (const item of freeFilterMenu.querySelectorAll("[data-free-era]")) {
+    const checked = item.dataset.freeEra === freeEra;
+    item.classList.toggle("on", checked);
+    item.setAttribute("aria-checked", checked ? "true" : "false");
+  }
+}
+
+freeFilterToggle?.addEventListener("click", () => setFreeFilterMenu(freeFilterMenu.hidden));
+
 freeCircles?.addEventListener("click", (event) => {
   const button = event.target.closest("[data-free-era]");
-  if (!button || button.dataset.freeEra === freeEra) return;
+  if (!button) return;
+  setFreeFilterMenu(false);
+  if (button.dataset.freeEra === freeEra) return;
   freeEra = button.dataset.freeEra;
   freePage = 1;
-  for (const item of freeCircles.querySelectorAll("[data-free-era]")) {
-    const on = item === button;
-    item.classList.toggle("on", on);
-    item.setAttribute("aria-pressed", on ? "true" : "false");
-  }
+  paintFreeFilter();
   renderFree();
+});
+
+document.addEventListener("click", (event) => {
+  if (!freeFilter?.contains(event.target)) setFreeFilterMenu(false);
+});
+
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape" && !freeFilterMenu.hidden) {
+    setFreeFilterMenu(false);
+    freeFilterToggle.focus();
+  }
 });
 
 const freeSpecialOpen = document.querySelector("#free-special-open");
@@ -1500,6 +1537,15 @@ function paintFreeSpecialButton() {
 
 freeSpecialOpen?.addEventListener("click", () => openSpecialDialog("free"));
 
+const recentSpecialOpen = document.querySelector("#recent-special-open");
+
+function paintSpecialButton() {
+  if (!recentSpecialOpen) return;
+  const on = special !== "all";
+  recentSpecialOpen.classList.toggle("on", on);
+  recentSpecialOpen.textContent = on ? `Special: ${specialLabel(special)}` : "Special";
+}
+
 // Special filters modal: a clean grid of predicate filters for both lists.
 const specialDialog = document.querySelector("#special-dialog");
 const specialDialogBody = document.querySelector("#special-dialog-body");
@@ -1508,7 +1554,7 @@ let specialPreviewKey = null;
 
 function specialDialogHtml(context) {
   const heights = context === "free" ? freeRecentHeights(25) : made.map((item) => item.height);
-  const active = context === "free" ? freeSpecial : (filter.startsWith("special:") ? filter.slice(8) : "all");
+  const active = context === "free" ? freeSpecial : special;
   const cards = SPECIAL_FILTERS.map((f) => {
     const count = heights.reduce((n, h) => n + (f.test(Number(h)) ? 1 : 0), 0);
     const on = active === f.key || specialPreviewKey === f.key;
@@ -1549,9 +1595,9 @@ function applySpecial(key) {
     paintFreeSpecialButton();
     renderFree();
   } else {
-    filter = key === "all" ? "all" : `special:${key}`;
+    special = key;
     page = 1;
-    paintFilter();
+    paintSpecialButton();
     renderMade();
   }
   specialPreviewKey = null;
@@ -1584,7 +1630,7 @@ specialDialogBody?.addEventListener("click", (event) => {
 
 document.querySelector("#special-dialog-close")?.addEventListener("click", () => specialDialog.close());
 specialDialog?.addEventListener("click", (event) => { if (event.target === specialDialog) specialDialog.close(); });
-document.querySelector("#recent-special-open")?.addEventListener("click", () => openSpecialDialog("made"));
+recentSpecialOpen?.addEventListener("click", () => openSpecialDialog("made"));
 
 freePrev?.addEventListener("click", () => {
   if (freePage <= 1) return;
@@ -4885,6 +4931,8 @@ renderSealMap();
 reloadFees();
 connectLive();
 paintFilter();
+paintSpecialButton();
+paintFreeFilter();
 connected = PUBLIC_SITE ? null : loadConnection();
 paintWallet(false);
 setInterval(paintTip, 20000);

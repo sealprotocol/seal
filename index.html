@@ -175,15 +175,21 @@
           <label class="sr" for="free-from">From height</label>
           <input id="free-from" name="from" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="from height">
         </form>
-        <div class="filters" id="free-circles" role="group" aria-label="Circles">
-          <button type="button" class="chip on" data-free-era="all" aria-pressed="true">All</button>
-          <button type="button" class="chip" data-free-era="5" aria-pressed="false">5 circles</button>
-          <button type="button" class="chip" data-free-era="4" aria-pressed="false">4 circles</button>
-          <button type="button" class="chip" data-free-era="3" aria-pressed="false">3 circles</button>
-          <button type="button" class="chip" data-free-era="2" aria-pressed="false">2 circles</button>
-          <button type="button" class="chip" data-free-era="1" aria-pressed="false">1 circle</button>
+        <div class="filters" id="free-circles" role="group" aria-label="Filter">
+          <div class="recent" id="free-filter">
+            <button type="button" class="chip recent-toggle" id="free-filter-toggle" aria-haspopup="true" aria-expanded="false" aria-pressed="false">All <span class="caret" aria-hidden="true">▾</span></button>
+            <div class="recent-menu" id="free-filter-menu" role="menu" hidden>
+              <button type="button" class="chip" role="menuitemradio" data-free-era="all" aria-checked="true">All</button>
+              <span class="menu-sep" role="separator"></span>
+              <button type="button" class="chip" role="menuitemradio" data-free-era="5" aria-checked="false">5 circles</button>
+              <button type="button" class="chip" role="menuitemradio" data-free-era="4" aria-checked="false">4 circles</button>
+              <button type="button" class="chip" role="menuitemradio" data-free-era="3" aria-checked="false">3 circles</button>
+              <button type="button" class="chip" role="menuitemradio" data-free-era="2" aria-checked="false">2 circles</button>
+              <button type="button" class="chip" role="menuitemradio" data-free-era="1" aria-checked="false">1 circle</button>
+            </div>
+          </div>
+          <button type="button" class="chip" id="free-special-open">Special</button>
         </div>
-        <button type="button" class="chip" id="free-special-open">Special</button>
       </div>
       <p class="result" id="free-note" role="status"></p>
       <div id="free-summary" class="free-summary" hidden></div>
@@ -296,6 +302,6 @@
     <div id="special-dialog-body"></div>
   </dialog>
 
-  <script type="module" src="/js/app.js?v=264"></script>
+  <script type="module" src="/js/app.js?v=266"></script>
 </body>
 </html>
