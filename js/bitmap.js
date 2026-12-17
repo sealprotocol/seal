@@ -171,3 +171,24 @@ export function bitmapSvg(satTotals) {
   }
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${maxRight} ${maxBottom}"><path d="${d}" fill="#F7931A"/></svg>`;
 }
+
+// Layout properties for the bitmap form filters (Grid, Mosaic, Tower, Wide,
+// Sparse, Dense). Derived from the same Mondrian packing as the picture.
+export function bitmapLayout(satTotals) {
+  const sizes = (satTotals || []).map(logTxSize);
+  if (!sizes.length) return null;
+  const layout = new MondrianLayout(sizes);
+  const count = sizes.length;
+  const total = sizes.reduce((a, b) => a + b, 0);
+  const max = Math.max(...sizes);
+  const min = Math.min(...sizes);
+  return {
+    count,
+    width: layout.width,
+    height: layout.height,
+    slots: layout.slots.length,
+    avg: total / count,
+    max,
+    min,
+  };
+}

@@ -2,7 +2,7 @@
 // seals.json. Listing happens on the home page (the list dialog); this page is
 // for browsing only. No transaction here: no signature, no PSBT, no custody.
 
-import { bitmapSvg } from "./bitmap.js?v=6";
+import { bitmapSvg, bitmapLayout } from "./bitmap.js?v=7";
 import { glyphSvg } from "./glyph.js?v=11";
 import { allWallets, availableWallets, clearConnection, connectWallet, isMobileDevice, loadConnection, saveConnection } from "./wallet.js?v=18";
 import { listingKind, loadListings, loadBtcPrice, usdForSats } from "./market-lib.js?v=5";
@@ -81,6 +81,7 @@ async function mempoolGet(path, asText) {
 }
 
 const bitmapSvgCache = new Map();
+const bitmapValuesCache = new Map();
 const bitmapPending = new Set();
 
 async function fetchBitmapSvg(height) {
@@ -88,7 +89,10 @@ async function fetchBitmapSvg(height) {
   if (!/^[0-9a-f]{64}$/.test(hash)) return;
   const rows = await mempoolGet(`/v1/block/${hash}/summary`, false);
   const values = Array.isArray(rows) ? rows.map((tx) => Number(tx.value) || 0) : [];
-  if (values.length) bitmapSvgCache.set(height, bitmapSvg(values));
+  if (values.length) {
+    bitmapValuesCache.set(height, values);
+    bitmapSvgCache.set(height, bitmapSvg(values));
+  }
 }
 
 function scheduleBitmap(height) {
@@ -96,7 +100,10 @@ function scheduleBitmap(height) {
   bitmapPending.add(height);
   fetchBitmapSvg(height).then(() => {
     bitmapPending.delete(height);
-    if (bitmapSvgCache.has(height)) renderSale();
+    if (bitmapSvgCache.has(height)) {
+      renderSale();
+      if (marketSpecialDialog?.open) renderMarketSpecial();
+    }
   }, () => bitmapPending.delete(height));
 }
 
@@ -284,6 +291,22 @@ function filteredListings() {
       return def ? def.test(Number(listing.height)) : true;
     });
   }
+  if (marketKind === "bitmap" && marketSpecial !== "all") {
+    rows = rows.filter((listing) => {
+      const values = bitmapValuesCache.get(Number(listing.height));
+      if (!values) return false;
+      if (marketSpecial.startsWith("tx:")) {
+        const def = TX_FILTERS.find((f) => f.key === marketSpecial.slice(3));
+        return def ? def.test(values.length) : true;
+      }
+      if (marketSpecial.startsWith("form:")) {
+        const def = FORM_FILTERS.find((f) => f.key === marketSpecial.slice(5));
+        const layout = bitmapLayout(values);
+        return def && layout ? def.test(layout) : false;
+      }
+      return true;
+    });
+  }
   if (marketFilter.startsWith("era:")) {
     const era = marketFilter.slice(4);
     return rows.filter((listing) => String(rings(Number(listing.height))) === era);
@@ -321,16 +344,75 @@ function marketSealItems() {
     .filter(Boolean);
 }
 
+const TX_FILTERS = [
+  { key: "solo", label: "Solo", hint: "1 transaction", test: (n) => n === 1 },
+  { key: "duo", label: "Duo", hint: "2 transactions", test: (n) => n === 2 },
+  { key: "trio", label: "Trio", hint: "3 transactions", test: (n) => n === 3 },
+  { key: "quartet", label: "Quartet", hint: "4 transactions", test: (n) => n === 4 },
+  { key: "quintet", label: "Quintet", hint: "5 transactions", test: (n) => n === 5 },
+  { key: "crowd", label: "Crowd", hint: "6 or more", test: (n) => n >= 6 },
+];
+
+const FORM_FILTERS = [
+  { key: "grid", label: "Grid", hint: "many small squares", test: (l) => l.slots >= 20 && l.max <= 2 },
+  { key: "mosaic", label: "Mosaic", hint: "mixed sizes", test: (l) => l.max - l.min >= 3 },
+  { key: "tower", label: "Tower", hint: "taller than wide", test: (l) => l.height > l.width * 1.2 },
+  { key: "wide", label: "Wide", hint: "wider than tall", test: (l) => l.width > l.height * 1.2 },
+  { key: "sparse", label: "Sparse", hint: "few squares", test: (l) => l.slots <= 5 },
+  { key: "dense", label: "Dense", hint: "many squares", test: (l) => l.slots >= 20 },
+];
+
 function marketSpecialLabel() {
-  return marketSpecial === "all" ? "Special" : `Special: ${specialLabel(marketSpecial)}`;
+  if (marketSpecial === "all") return "Special";
+  if (marketSpecial.startsWith("tx:")) {
+    const def = TX_FILTERS.find((f) => f.key === marketSpecial.slice(3));
+    return `Special: ${def ? def.label : "Tx"}`;
+  }
+  if (marketSpecial.startsWith("form:")) {
+    const def = FORM_FILTERS.find((f) => f.key === marketSpecial.slice(5));
+    return `Special: ${def ? def.label : "Form"}`;
+  }
+  return `Special: ${specialLabel(marketSpecial)}`;
 }
 
 function paintMarketSpecialButton() {
   if (!marketSpecialOpen) return;
-  marketSpecialOpen.hidden = marketKind !== "seal";
   const on = marketSpecial !== "all";
   marketSpecialOpen.classList.toggle("on", on);
   marketSpecialOpen.textContent = marketSpecialLabel();
+}
+
+function marketBitmapItems() {
+  return activeListings()
+    .filter((listing) => listingKind(listing) === "bitmap")
+    .map((listing) => {
+      const height = Number(listing.height);
+      const values = bitmapValuesCache.get(height);
+      return values ? { height, values, listing } : null;
+    })
+    .filter(Boolean);
+}
+
+function marketBitmapGridHtml(items, tab) {
+  const filters = tab === "form" ? FORM_FILTERS : TX_FILTERS;
+  const prefix = tab === "form" ? "form:" : "tx:";
+  const cards = filters.map((f) => {
+    const key = `${prefix}${f.key}`;
+    const on = marketSpecial === key;
+    const count = items.filter((item) => {
+      if (tab === "form") {
+        const layout = bitmapLayout(item.values);
+        return layout && f.test(layout);
+      }
+      return f.test(item.values.length);
+    }).length;
+    return `<button type="button" class="special-card${on ? " on" : ""}" data-market-special="${key}">
+      <span class="special-name">${f.label}</span>
+      <span class="special-count">${count}</span>
+      <span class="special-eg">${f.hint}</span>
+    </button>`;
+  }).join("");
+  return `<div class="special-grid">${cards}</div>`;
 }
 
 function marketNumericGridHtml(items) {
@@ -369,6 +451,24 @@ function marketShapeGridHtml(items) {
 }
 
 function marketSpecialHtml() {
+  if (marketKind === "bitmap") {
+    const items = marketBitmapItems();
+    const tab = marketSpecialTab === "form" ? "form" : "tx";
+    const tabs = `
+      <div class="special-tabs" role="tablist" aria-label="Special filters">
+        <button type="button" class="chip${tab === "tx" ? " on" : ""}" data-market-special-tab="tx" role="tab" aria-selected="${tab === "tx" ? "true" : "false"}">Tx</button>
+        <button type="button" class="chip${tab === "form" ? " on" : ""}" data-market-special-tab="form" role="tab" aria-selected="${tab === "form" ? "true" : "false"}">Form</button>
+      </div>`;
+    return `
+      <h3 id="market-special-title">Special filters</h3>
+      <p class="facts">${tab === "form" ? "Show only the listed bitmaps with a given layout." : "Show only the listed bitmaps with a given transaction count."}</p>
+      ${tabs}
+      ${marketBitmapGridHtml(items, tab)}
+      <div class="inscribe-actions">
+        <button type="button" class="chip" data-market-special="all">Clear</button>
+      </div>
+    `;
+  }
   const items = marketSealItems();
   const showShapes = marketSpecialTab === "shapes";
   const tabs = `
@@ -405,7 +505,14 @@ function renderMarketSpecial() {
 
 function openMarketSpecial() {
   marketSpecialInfoOpen = false;
-  marketSpecialTab = marketSpecial.startsWith("shape:") ? "shapes" : "numbers";
+  if (marketKind === "bitmap") {
+    marketSpecialTab = marketSpecial.startsWith("form:") ? "form" : "tx";
+    for (const listing of activeListings().filter((l) => listingKind(l) === "bitmap")) {
+      scheduleBitmap(Number(listing.height));
+    }
+  } else {
+    marketSpecialTab = marketSpecial.startsWith("shape:") ? "shapes" : "numbers";
+  }
   renderMarketSpecial();
   if (!marketSpecialDialog.open) marketSpecialDialog.showModal();
   document.querySelector("#market-special-close").focus();
