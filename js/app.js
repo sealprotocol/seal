@@ -314,6 +314,14 @@ function sheetHtml(item) {
     `;
   }
   const read = readingsOf(block);
+  const shape = shapeOf(block.id);
+  const reading = shapeReading(shape);
+  const readingName = reading.def ? reading.def.label : "Glyph";
+  const readingHint = reading.def ? reading.def.hint : "unclassified shape";
+  const readingRarity = reading.count > 0 ? Math.round(reading.total / reading.count) : 0;
+  const readingLine = reading.count > 0
+    ? `This shape reads as a <strong>${readingName}</strong> — ${readingHint}. ${reading.count} of ${reading.total} seals share it, 1 in ${readingRarity}.`
+    : `This shape reads as a <strong>${readingName}</strong> — ${readingHint}.`;
   const extras = [];
   if (read.emptyRows.length) {
     const chance = oneIn(1n, 32n ** BigInt(read.emptyRows.length));
@@ -362,6 +370,10 @@ function sheetHtml(item) {
     <p class="mono">${read.lit} of 45 bits are lit. The mirror draws ${read.visual} squares.</p>
     <p class="mono">This figure is ${read.figure.replace("1 in", "1 of")}.</p>
     <p class="mono muted">A figure with exactly ${read.lit} lit bits is ${read.count}.</p>
+    <div class="shape-reading">
+      ${shape ? shapeIcon(shape.grid, 40) : ""}
+      <p class="mono">${readingLine}</p>
+    </div>
     ${extras.map((note) => `<p class="mono">${escapeText(note)}</p>`).join("")}
     <h4>Halving</h4>
     <p class="mono">${halvingText(block.height)}</p>
@@ -846,6 +858,30 @@ function shapeIcon(grid, px = 34) {
     }
   }
   return `<svg class="shape-svg" viewBox="0 0 9 9" width="${px}" height="${px}" aria-hidden="true"><rect class="shape-bg" width="9" height="9"/><g class="shape-cells">${cells}</g></svg>`;
+}
+
+// A single reading per seal: the most salient shape feature, rarest first.
+const SHAPE_READING_ORDER = ["void", "monolith", "spine", "saltire", "ankh", "portal", "kaleidoscope", "wedge", "sigil", "sponge", "idol", "ember", "twin", "pillar", "ladder", "honeycomb", "rune", "relic", "constellation", "ingot", "ledger", "eye"];
+
+function shapeName(shape) {
+  if (!shape) return null;
+  for (const key of SHAPE_READING_ORDER) {
+    const def = SHAPE_BY_KEY.get(key);
+    if (def && def.test(shape)) return def;
+  }
+  return null;
+}
+
+function shapeReading(shape) {
+  const def = shapeName(shape);
+  const total = made.length;
+  let count = 0;
+  for (const item of made) {
+    const other = shapeOf(item.block?.id);
+    if (!other) continue;
+    if ((shapeName(other)?.key || null) === (def?.key || null)) count += 1;
+  }
+  return { def, count, total };
 }
 
 function specialLabel(key) {
