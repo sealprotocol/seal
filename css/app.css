@@ -1803,8 +1803,8 @@ body.has-tray { padding-bottom: 72px; }
   font-family: var(--mono);
   font-size: 14px;
   line-height: 1.1;
-  color: inherit;
-  filter: drop-shadow(0 0 12px rgba(255, 200, 120, 0.45));
+  color: #fff;
+  filter: drop-shadow(0 0 12px rgba(255, 255, 255, 0.35)) drop-shadow(0 0 22px rgba(255, 200, 120, 0.35));
 }
 .support-ring {
   position: absolute;
