@@ -3732,7 +3732,9 @@ function supportDialogHtml() {
   const chips = presets.map((v) => `<button type="button" class="chip${supportAmount === v ? " on" : ""}" data-support-amount="${v}">${v >= 1000 ? `${v / 1000}k` : v}</button>`).join("");
   const action = connected
     ? `<button type="button" class="inscribe inscribe-primary" id="support-pay">Support with ${Number(supportAmount).toLocaleString("en-US", { useGrouping: false })} sats <span class="inscribe-arrow" aria-hidden="true">→</span></button>`
-    : `<button type="button" class="inscribe inscribe-outline" id="support-connect">Connect wallet</button>`;
+    : PUBLIC_SITE
+      ? `<button type="button" class="inscribe inscribe-outline" id="support-connect" disabled>Connect (soon)</button>`
+      : `<button type="button" class="inscribe inscribe-outline" id="support-connect">Connect wallet</button>`;
   return `
     <div class="support-hero">
       <div class="support-ring" aria-hidden="true"></div>
