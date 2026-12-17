@@ -383,15 +383,15 @@ const BITMAP_ICONS = {
 // Real block examples for the filter icons (found on-chain), one distinct block
 // per category so no two filters show the same picture. The icon always uses
 // this example (not the listed bitmap: a single listing can match several forms
-// at once, which made the icons identical). mesh (max<=2) is impossible because
-// the coinbase is always large; quintet and banner have no distinct real block
-// yet, so they fall back to the canonical icon above.
+// at once, which made the icons identical). mesh (max<=2) is impossible today
+// because the coinbase is always large (size >= 4 until ~2045), so it falls back
+// to the canonical icon; banner has no distinct real block yet either.
 const BITMAP_EXAMPLES = {
   solo: 0,
   duo: 170,
   trio: 586,
   quartet: 546,
-  quintet: null,
+  quintet: 54872,
   swarm: 979999,
   mesh: null,
   mosaic: 978000,
