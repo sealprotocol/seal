@@ -1525,40 +1525,45 @@ freeSpecialOpen?.addEventListener("click", () => openSpecialDialog("free"));
 const specialDialog = document.querySelector("#special-dialog");
 const specialDialogBody = document.querySelector("#special-dialog-body");
 let specialContext = "made";
+let specialPreviewKey = null;
 
 function specialDialogHtml(context) {
   const heights = context === "free" ? freeRecentHeights(25) : made.map((item) => item.height);
   const active = context === "free" ? freeSpecial : (filter.startsWith("special:") ? filter.slice(8) : "all");
   const cards = SPECIAL_FILTERS.map((f) => {
     const count = heights.reduce((n, h) => n + (f.test(Number(h)) ? 1 : 0), 0);
-    const on = active === f.key;
+    const on = active === f.key || specialPreviewKey === f.key;
     return `<button type="button" class="special-card${on ? " on" : ""}" data-special="${f.key}">
       <span class="special-name">${f.label}</span>
       <span class="special-count">${count}</span>
       <span class="special-eg">${f.example || ""}</span>
     </button>`;
   }).join("");
+  const preview = (() => {
+    const def = specialPreviewKey ? SPECIAL_BY_KEY.get(specialPreviewKey) : null;
+    if (!def) return "";
+    const matches = heights.filter((h) => def.test(Number(h))).slice(0, 3);
+    const list = matches.length
+      ? matches.map((h) => `<span class="special-preview-height">${Number(h).toLocaleString("en-US", { useGrouping: false })}.seal</span>`).join(" · ")
+      : `<span class="special-preview-empty">No match in this list.</span>`;
+    return `<div class="special-preview"><span class="special-preview-label">${def.label}</span> ${list}</div>`;
+  })();
+  const apply = specialPreviewKey
+    ? `<button type="button" class="inscribe inscribe-primary" id="special-apply">Apply ${SPECIAL_BY_KEY.get(specialPreviewKey)?.label || ""}</button>`
+    : "";
   return `
     <h3 id="special-dialog-title">Special filters</h3>
     <p class="facts">Show only the seals whose block height matches a pattern.</p>
     <div class="special-grid">${cards}</div>
+    ${preview}
     <div class="inscribe-actions">
+      ${apply}
       <button type="button" class="chip" data-special="all">Clear</button>
     </div>
   `;
 }
 
-function openSpecialDialog(context) {
-  specialContext = context;
-  specialDialogBody.innerHTML = specialDialogHtml(context);
-  if (!specialDialog.open) specialDialog.showModal();
-  document.querySelector("#special-dialog-close").focus();
-}
-
-specialDialogBody?.addEventListener("click", (event) => {
-  const card = event.target.closest("[data-special]");
-  if (!card) return;
-  const key = card.dataset.special;
+function applySpecial(key) {
   if (specialContext === "free") {
     freeSpecial = key;
     freePage = 1;
@@ -1570,7 +1575,32 @@ specialDialogBody?.addEventListener("click", (event) => {
     paintFilter();
     renderMade();
   }
+  specialPreviewKey = null;
   specialDialog.close();
+}
+
+function openSpecialDialog(context) {
+  specialContext = context;
+  specialPreviewKey = null;
+  specialDialogBody.innerHTML = specialDialogHtml(context);
+  if (!specialDialog.open) specialDialog.showModal();
+  document.querySelector("#special-dialog-close").focus();
+}
+
+specialDialogBody?.addEventListener("click", (event) => {
+  if (event.target.closest("#special-apply")) {
+    applySpecial(specialPreviewKey);
+    return;
+  }
+  const card = event.target.closest("[data-special]");
+  if (!card) return;
+  const key = card.dataset.special;
+  if (key === "all") {
+    applySpecial("all");
+    return;
+  }
+  specialPreviewKey = key;
+  specialDialogBody.innerHTML = specialDialogHtml(specialContext);
 });
 
 document.querySelector("#special-dialog-close")?.addEventListener("click", () => specialDialog.close());
