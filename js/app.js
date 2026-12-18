@@ -1,6 +1,6 @@
 import { bitmapSvg, logTxSize } from "./bitmap.js?v=7";
 import { figureBits, glyphSvg } from "./glyph.js?v=11";
-import { allWallets, availableWallets, clearConnection, connectWallet, disconnectWallet, getAddresses, getDirtyOutpoints, isMobileDevice, loadConnection, saveConnection, signMessage, signPsbt } from "./wallet.js?v=25";
+import { allWallets, availableWallets, clearConnection, connectWallet, disconnectWallet, getAddresses, getDirtyOutpoints, isMobileDevice, loadConnection, saveConnection, signMessage, signPsbt } from "./wallet.js?v=26";
 import { cancelMessage, listingKey, listMessage, loadBtcPrice, loadListings, postJson, loadHistory } from "./market-lib.js?v=6";
 import { buildSellPsbt } from "./sale.js?v=8";
 import { rings, isSquare, isFibonacci, PERFECT_NUMBERS, CONSTANT_HEIGHTS, CURIOSITY_HEIGHTS, SPECIAL_FILTERS, SPECIAL_BY_KEY, specialTest, specialLabel, SHAPE_FILTERS, SHAPE_BY_KEY, CANONICAL_SHAPES, shapeOf, shapeTest, shapeMatches, shapeIcon, shapeReading } from "./filters.js?v=1";
@@ -3683,7 +3683,7 @@ function inscribeDialogHtml(heights) {
   const walletLogo = (() => {
     const provider = allWallets().find((w) => w.id === connected?.id);
     if (!provider) return "";
-    return `<span class="wallet-logo" style="background:${provider.color}"><img src="${provider.logo}" alt="" loading="lazy" onerror="this.remove()"></span>`;
+    return `<span class="wallet-logo" style="background:${provider.color}">${provider.mark || ""}<img src="${provider.logo}" alt="" loading="lazy" onerror="this.remove()"></span>`;
   })();
   const walletName = (() => {
     const name = String(connected?.name || "wallet");
@@ -3750,7 +3750,7 @@ function inscribeDialogHtml(heights) {
 function inscribeWalletPickerHtml(heights, note = "") {
   const wallets = availableWallets();
   const buttons = wallets
-    .map((w) => `<button type="button" class="chip" data-inscribe-wallet="${w.id}"><span class="wallet-logo" style="background:${w.color}"><img src="${w.logo}" alt="" loading="lazy" onerror="this.remove()"></span>${w.name}</button>`)
+    .map((w) => `<button type="button" class="chip" data-inscribe-wallet="${w.id}"><span class="wallet-logo" style="background:${w.color}">${w.mark || ""}<img src="${w.logo}" alt="" loading="lazy" onerror="this.remove()"></span>${w.name}</button>`)
     .join("");
   return `
     <h3 id="inscribe-dialog-title">Connect a wallet</h3>
@@ -4336,7 +4336,7 @@ function openSupportDialog() {
 function supportWalletPickerHtml(note = "") {
   const wallets = availableWallets();
   const buttons = wallets
-    .map((w) => `<button type="button" class="chip" data-support-wallet="${w.id}"><span class="wallet-logo" style="background:${w.color}"><img src="${w.logo}" alt="" loading="lazy" onerror="this.remove()"></span>${w.name}</button>`)
+    .map((w) => `<button type="button" class="chip" data-support-wallet="${w.id}"><span class="wallet-logo" style="background:${w.color}">${w.mark || ""}<img src="${w.logo}" alt="" loading="lazy" onerror="this.remove()"></span>${w.name}</button>`)
     .join("");
   return `
     <h3 id="support-dialog-title">Connect a wallet</h3>
@@ -4765,7 +4765,7 @@ function renderWalletMobile() {
     <div class="wallet-mobile-list">
       ${allWallets().filter((w) => w.id !== "tap").map((w) => `
         <div class="wallet-mobile-item">
-          <span class="wallet-logo" style="background:${w.color}"><img src="${w.logo}" alt="" loading="lazy" onerror="this.remove()"></span>
+          <span class="wallet-logo" style="background:${w.color}">${w.mark || ""}<img src="${w.logo}" alt="" loading="lazy" onerror="this.remove()"></span>
           <span class="wallet-mobile-name">${w.name}</span>
         </div>
       `).join("")}
@@ -4835,7 +4835,7 @@ function startWalletConnect() {
     return;
   }
   walletMenu.className = "wallet-menu";
-  walletMenu.innerHTML = wallets.map((w) => `<button type="button" class="chip" data-wallet="${w.id}"><span class="wallet-logo" style="background:${w.color}"><img src="${w.logo}" alt="" loading="lazy" onerror="this.remove()"></span>${w.name}</button>`).join("");
+  walletMenu.innerHTML = wallets.map((w) => `<button type="button" class="chip" data-wallet="${w.id}"><span class="wallet-logo" style="background:${w.color}">${w.mark || ""}<img src="${w.logo}" alt="" loading="lazy" onerror="this.remove()"></span>${w.name}</button>`).join("");
   setWalletMenu(true);
 }
 walletConnect.addEventListener("click", startWalletConnect);
