@@ -47,6 +47,10 @@ const PROVIDERS = [
       if (typeof u.signMessage !== "function") throw new Error("UniSat cannot sign messages");
       return await u.signMessage(message, "bip322-simple");
     },
+    disconnect: async () => {
+      const u = window.unisat;
+      if (u && typeof u.disconnect === "function") await u.disconnect();
+    },
   },
   {
     id: "xverse",
@@ -104,6 +108,12 @@ const PROVIDERS = [
       if (!signature) throw new Error("Xverse did not return a signature");
       return signature;
     },
+    disconnect: async () => {
+      const provider = window.XverseProviders?.BitcoinProvider;
+      if (provider && typeof provider.request === "function") {
+        try { await provider.request("disconnect"); } catch {}
+      }
+    },
   },
   {
     id: "okx",
@@ -115,16 +125,19 @@ const PROVIDERS = [
     accounts: async () => {
       const btc = window.okxwallet?.bitcoin;
       if (!btc) throw new Error("OKX bitcoin provider not found");
-      if (typeof btc.connect === "function") await btc.connect();
-      if (typeof btc.getAccounts === "function") return await btc.getAccounts();
-      throw new Error("OKX has no account method");
+      let accounts = null;
+      if (typeof btc.connect === "function") accounts = okxAccounts(await btc.connect());
+      if (!accounts && typeof btc.getAccounts === "function") accounts = okxAccounts(await btc.getAccounts());
+      if (!accounts) throw new Error("OKX has no account method");
+      return accounts;
     },
     // OKX exposes a single active address. It must be Taproot to inscribe.
     addresses: async () => {
       const btc = window.okxwallet?.bitcoin;
       if (!btc) throw new Error("OKX bitcoin provider not found");
-      if (typeof btc.connect === "function") await btc.connect();
-      const accounts = await btc.getAccounts();
+      let accounts = null;
+      if (typeof btc.connect === "function") accounts = okxAccounts(await btc.connect());
+      if (!accounts && typeof btc.getAccounts === "function") accounts = okxAccounts(await btc.getAccounts());
       const address = accounts?.[0];
       if (!address) throw new Error("OKX returned no address");
       const pubkey = typeof btc.getPublicKey === "function" ? await btc.getPublicKey() : "";
@@ -140,6 +153,16 @@ const PROVIDERS = [
       const btc = window.okxwallet?.bitcoin;
       if (!btc || typeof btc.signMessage !== "function") throw new Error("OKX cannot sign messages");
       return await btc.signMessage(message, "bip322-simple");
+    },
+    disconnect: async () => {
+      const btc = window.okxwallet?.bitcoin;
+      if (btc && typeof btc.disconnect === "function") {
+        await btc.disconnect();
+        return;
+      }
+      if (window.okxwallet && typeof window.okxwallet.disconnect === "function") {
+        await window.okxwallet.disconnect();
+      }
     },
   },
   {
@@ -194,8 +217,28 @@ const PROVIDERS = [
       if (typeof t.signMessage !== "function") throw new Error("TAP Wallet cannot sign messages");
       return await t.signMessage(message, "bip322-simple");
     },
+    disconnect: async () => {
+      const t = window.tapprotocol;
+      if (t && typeof t.disconnect === "function") await t.disconnect();
+    },
   },
 ];
+
+// OKX's connect() may return the accounts directly (array, string, or
+// { address, publicKey }); fall back to getAccounts() when it returns nothing.
+function okxAccounts(result) {
+  if (!result) return null;
+  if (result && typeof result === "object" && !Array.isArray(result) && Array.isArray(result.accounts)) {
+    result = result.accounts;
+  }
+  if (Array.isArray(result)) {
+    const list = result.map((entry) => (typeof entry === "string" ? entry : entry?.address)).filter(Boolean);
+    return list.length ? list : null;
+  }
+  if (typeof result === "string") return [result];
+  if (typeof result === "object" && result.address) return [result.address];
+  return null;
+}
 
 // Wallets with a single active address can only inscribe if that address is
 // Taproot. Use it for both the seal destination and the payment source.
@@ -248,6 +291,18 @@ export async function connectWallet(id) {
   const accounts = await provider.accounts();
   const list = (Array.isArray(accounts) ? accounts : []).map((entry) => String(entry)).filter(Boolean);
   return { id: provider.id, name: provider.name, accounts: list };
+}
+
+// Tell the wallet to drop the site connection, so switching accounts in the
+// wallet UI takes effect on the next connect.
+export async function disconnectWallet(id) {
+  const provider = PROVIDERS.find((entry) => entry.id === id);
+  if (!provider || typeof provider.disconnect !== "function") return;
+  try {
+    await provider.disconnect();
+  } catch {
+    // Best effort: the local connection is cleared regardless.
+  }
 }
 
 // Both addresses needed to inscribe: the payment source and the Taproot

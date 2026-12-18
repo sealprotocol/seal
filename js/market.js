@@ -4,7 +4,7 @@
 
 import { bitmapSvg, bitmapLayout, logTxSize } from "./bitmap.js?v=7";
 import { glyphSvg } from "./glyph.js?v=11";
-import { allWallets, availableWallets, clearConnection, connectWallet, getAddresses, isMobileDevice, loadConnection, saveConnection, signMessage, signPsbt } from "./wallet.js?v=22";
+import { allWallets, availableWallets, clearConnection, connectWallet, disconnectWallet, getAddresses, isMobileDevice, loadConnection, saveConnection, signMessage, signPsbt } from "./wallet.js?v=23";
 import { listingKind, listingKey, loadListings, loadBtcPrice, usdForSats, postJson, listMessage, cancelMessage } from "./market-lib.js?v=5";
 import { buildSellPsbt, buildBuyPsbt, finalizeBuyPsbt, buildSplitPsbt, finalizePsbt, sellPsbtTapInternalKey } from "./sale.js?v=7";
 import { SPECIAL_FILTERS, SHAPE_FILTERS, SHAPE_BY_KEY, CANONICAL_SHAPES, shapeOf, shapeMatches, shapeIcon, specialLabel, rings } from "./filters.js?v=1";
@@ -904,9 +904,11 @@ document.addEventListener("click", (event) => {
   if (!walletEl.contains(event.target)) setWalletMenu(false);
 });
 
-walletDisconnect.addEventListener("click", () => {
+walletDisconnect.addEventListener("click", async () => {
+  const id = connected?.id;
   connected = null;
   clearConnection();
+  if (id) await disconnectWallet(id);
   setWalletMenu(false);
   if (walletDialog.open) walletDialog.close();
   paintWallet();
