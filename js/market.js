@@ -13,16 +13,6 @@ import { SPECIAL_FILTERS, SHAPE_FILTERS, SHAPE_BY_KEY, CANONICAL_SHAPES, shapeOf
 // validated; dev and localhost work normally.
 const PUBLIC_SITE = location.hostname === "sealprotocol.art";
 
-const PROD_HIDDEN_WALLETS = new Set(["xverse"]);
-function visibleWallets(list) {
-  return PUBLIC_SITE ? list.filter((w) => !PROD_HIDDEN_WALLETS.has(w.id)) : list;
-}
-function walletInstallHint() {
-  return PUBLIC_SITE
-    ? "No wallet detected. Install UniSat or OKX and reload."
-    : "No wallet detected. Install UniSat, Xverse, or OKX and reload.";
-}
-
 const marketMade = document.querySelector("#market-made");
 const marketStatus = document.querySelector("#market-status");
 const marketBuySelected = document.querySelector("#market-buy-selected");
@@ -831,10 +821,10 @@ function renderWalletMobile() {
   walletMenu.className = "wallet-menu mobile";
   walletMenu.innerHTML = `
     <button type="button" class="wallet-mobile-close" aria-label="Close">×</button>
-    <p class="wallet-mobile-note">On a phone, wallets are apps, not browser extensions. Copy the link and open it in your wallet's built-in dapp browser to connect. TAP is desktop-only; on mobile use ${PUBLIC_SITE ? "UniSat or OKX" : "UniSat, Xverse, or OKX"}.</p>
+    <p class="wallet-mobile-note">On a phone, wallets are apps, not browser extensions. Copy the link and open it in your wallet's built-in dapp browser to connect. TAP is desktop-only; on mobile use UniSat, Xverse, or OKX.</p>
     <button type="button" class="chip" id="wallet-copy-link">Copy link</button>
     <div class="wallet-mobile-list">
-      ${visibleWallets(allWallets()).filter((w) => w.id !== "tap").map((w) => `
+      ${allWallets().filter((w) => w.id !== "tap").map((w) => `
         <div class="wallet-mobile-item">
           <span class="wallet-logo" style="background:${w.color}">${w.mark || ""}<img src="${w.logo}" alt="" loading="lazy" onerror="this.remove()"></span>
           <span class="wallet-mobile-name">${w.name}</span>
@@ -884,7 +874,7 @@ async function doConnect(id) {
 walletConnect.addEventListener("click", () => {
   if (PUBLIC_SITE) return;
   clearWalletNote();
-  const wallets = visibleWallets(availableWallets());
+  const wallets = availableWallets();
   if (!wallets.length) {
     if (isMobileDevice()) {
       if (!walletMenu.hidden) {
@@ -894,7 +884,7 @@ walletConnect.addEventListener("click", () => {
       renderWalletMobile();
       return;
     }
-    showWalletNote(walletInstallHint(), true);
+    showWalletNote("No wallet detected. Install UniSat, Xverse, or OKX and reload.", true);
     return;
   }
   if (wallets.length === 1) {

@@ -2667,16 +2667,6 @@ const walletDrawerCopy = document.querySelector("#wallet-drawer-copy");
 
 // This is the seal-only (prod) build: Market and the wallet are hidden as "soon".
 const PUBLIC_SITE = true;
-
-const PROD_HIDDEN_WALLETS = new Set(["xverse"]);
-function visibleWallets(list) {
-  return PUBLIC_SITE ? list.filter((w) => !PROD_HIDDEN_WALLETS.has(w.id)) : list;
-}
-function walletInstallHint() {
-  return PUBLIC_SITE
-    ? "No wallet detected. Install UniSat or OKX and reload."
-    : "No wallet detected. Install UniSat, Xverse, or OKX and reload.";
-}
 document.body.classList.toggle("public-site", PUBLIC_SITE);
 if (PUBLIC_SITE) {
   for (const link of document.querySelectorAll("a.chip.market, a.foot-link[href='/market.html']")) {
@@ -3832,7 +3822,7 @@ function inscribeDialogHtml(heights) {
 // Wallet picker shown inside the inscribe dialog when no wallet is connected, so
 // the choice appears where the user clicked instead of under the header button.
 function inscribeWalletPickerHtml(heights, note = "") {
-  const wallets = visibleWallets(availableWallets());
+  const wallets = availableWallets();
   const buttons = wallets
     .map((w) => `<button type="button" class="chip" data-inscribe-wallet="${w.id}"><span class="wallet-logo" style="background:${w.color}">${w.mark || ""}<img src="${w.logo}" alt="" loading="lazy" onerror="this.remove()"></span>${w.name}</button>`)
     .join("");
@@ -3840,7 +3830,7 @@ function inscribeWalletPickerHtml(heights, note = "") {
     <h3 id="inscribe-dialog-title">Connect a wallet</h3>
     <p class="facts">Choose the wallet to inscribe with.</p>
     ${note ? `<p class="facts on">${escapeText(note)}</p>` : ""}
-    ${wallets.length ? `<div class="inscribe-actions">${buttons}</div>` : `<p class="facts on">${walletInstallHint()}</p>`}
+    ${wallets.length ? `<div class="inscribe-actions">${buttons}</div>` : `<p class="facts on">No wallet detected. Install UniSat, Xverse, or OKX and reload.</p>`}
     <div class="inscribe-actions">
       <button type="button" class="chip" id="inscribe-dialog-cancel">Cancel</button>
     </div>
@@ -4419,7 +4409,7 @@ function openSupportDialog() {
 }
 
 function supportWalletPickerHtml(note = "") {
-  const wallets = visibleWallets(availableWallets());
+  const wallets = availableWallets();
   const buttons = wallets
     .map((w) => `<button type="button" class="chip" data-support-wallet="${w.id}"><span class="wallet-logo" style="background:${w.color}">${w.mark || ""}<img src="${w.logo}" alt="" loading="lazy" onerror="this.remove()"></span>${w.name}</button>`)
     .join("");
@@ -4427,7 +4417,7 @@ function supportWalletPickerHtml(note = "") {
     <h3 id="support-dialog-title">Connect a wallet</h3>
     <p class="facts">Choose the wallet to support with.</p>
     ${note ? `<p class="facts on">${escapeText(note)}</p>` : ""}
-    ${wallets.length ? `<div class="inscribe-actions">${buttons}</div>` : `<p class="facts on">${walletInstallHint()}</p>`}
+    ${wallets.length ? `<div class="inscribe-actions">${buttons}</div>` : `<p class="facts on">No wallet detected. Install UniSat, Xverse, or OKX and reload.</p>`}
     <div class="inscribe-actions">
       <button type="button" class="chip" id="support-dialog-cancel">Cancel</button>
     </div>
@@ -4849,10 +4839,10 @@ function renderWalletMobile() {
   walletMenu.className = "wallet-menu mobile";
   walletMenu.innerHTML = `
     <button type="button" class="wallet-mobile-close" aria-label="Close">×</button>
-    <p class="wallet-mobile-note">On a phone, wallets are apps, not browser extensions. Copy the link and open it in your wallet's built-in dapp browser to connect. TAP is desktop-only; on mobile use ${PUBLIC_SITE ? "UniSat or OKX" : "UniSat, Xverse, or OKX"}.</p>
+    <p class="wallet-mobile-note">On a phone, wallets are apps, not browser extensions. Copy the link and open it in your wallet's built-in dapp browser to connect. TAP is desktop-only; on mobile use UniSat, Xverse, or OKX.</p>
     <button type="button" class="chip" id="wallet-copy-link">Copy link</button>
     <div class="wallet-mobile-list">
-      ${visibleWallets(allWallets()).filter((w) => w.id !== "tap").map((w) => `
+      ${allWallets().filter((w) => w.id !== "tap").map((w) => `
         <div class="wallet-mobile-item">
           <span class="wallet-logo" style="background:${w.color}">${w.mark || ""}<img src="${w.logo}" alt="" loading="lazy" onerror="this.remove()"></span>
           <span class="wallet-mobile-name">${w.name}</span>
@@ -4905,7 +4895,7 @@ async function doConnect(id) {
 
 function startWalletConnect() {
   clearWalletNote();
-  const wallets = visibleWallets(availableWallets());
+  const wallets = availableWallets();
   if (!wallets.length) {
     if (isMobileDevice()) {
       if (!walletMenu.hidden) {
@@ -4915,7 +4905,7 @@ function startWalletConnect() {
       renderWalletMobile();
       return;
     }
-    showWalletNote(walletInstallHint(), true);
+    showWalletNote("No wallet detected. Install UniSat, Xverse, or OKX and reload.", true);
     return;
   }
   if (wallets.length === 1) {
