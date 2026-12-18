@@ -65,10 +65,15 @@ const PROVIDERS = [
       const out = await provider.request("getAccounts", { purposes: ["ordinals", "payment"] });
       const list = out?.result ?? out ?? [];
       // Xverse returns account objects ({ address, publicKey, purpose, ... }),
-      // not plain strings. Extract the address from each entry.
-      return (Array.isArray(list) ? list : [])
-        .map((entry) => (typeof entry === "string" ? entry : entry?.address))
-        .filter(Boolean);
+      // not plain strings. Keep only the active account's ordinals and payment
+      // addresses, so other accounts in the wallet are not treated as owned.
+      const entries = (Array.isArray(list) ? list : [])
+        .map((entry) => (typeof entry === "string" ? { address: entry } : entry))
+        .filter((entry) => entry?.address);
+      const ord = entries.find((entry) => entry.purpose === "ordinals") || entries.find((entry) => /^(bc|tb)1p/i.test(entry.address || ""));
+      const pay = entries.find((entry) => entry.purpose === "payment") || entries.find((entry) => entry !== ord);
+      const active = [ord?.address, pay?.address].filter(Boolean);
+      return active.length ? active : entries.map((entry) => entry.address);
     },
     // Xverse returns both an ordinals (taproot) and a payment account.
     addresses: async () => {
@@ -130,9 +135,7 @@ const PROVIDERS = [
       if (typeof btc.connect === "function") accounts = okxAccounts(await btc.connect());
       if (!accounts && typeof btc.getAccounts === "function") accounts = okxAccounts(await btc.getAccounts());
       if (!accounts) throw new Error("OKX has no account method");
-      // OKX can return every account in the wallet; only the active one (first)
-      // belongs to this connection, so other accounts are not treated as owned.
-      return accounts.slice(0, 1);
+      return accounts;
     },
     // OKX exposes a single active address. It must be Taproot to inscribe.
     addresses: async () => {
@@ -323,7 +326,12 @@ export async function connectWallet(id) {
   }
   const accounts = await provider.accounts();
   const list = (Array.isArray(accounts) ? accounts : []).map((entry) => String(entry)).filter(Boolean);
-  return { id: provider.id, name: provider.name, accounts: list };
+  // Ownership is per active address, not per wallet: keep only the active
+  // account's addresses. Xverse returns the ordinals and payment addresses of
+  // the active account (both kept); the other wallets return the active address
+  // first, so any extra accounts the wallet exposes are dropped.
+  const active = provider.id === "xverse" ? list : list.slice(0, 1);
+  return { id: provider.id, name: provider.name, accounts: active };
 }
 
 // Tell the wallet to drop the site connection, so switching accounts in the

@@ -4,7 +4,7 @@
 
 import { bitmapSvg, bitmapLayout, logTxSize } from "./bitmap.js?v=7";
 import { glyphSvg } from "./glyph.js?v=11";
-import { allWallets, availableWallets, clearConnection, connectWallet, disconnectWallet, getAddresses, isMobileDevice, loadConnection, saveConnection, signMessage, signPsbt } from "./wallet.js?v=27";
+import { allWallets, availableWallets, clearConnection, connectWallet, disconnectWallet, getAddresses, isMobileDevice, loadConnection, saveConnection, signMessage, signPsbt } from "./wallet.js?v=28";
 import { listingKind, listingKey, loadListings, loadBtcPrice, usdForSats, postJson, listMessage, cancelMessage, loadHistory, addHistory } from "./market-lib.js?v=6";
 import { buildSellPsbt, buildBuyPsbt, finalizeBuyPsbt, buildSplitPsbt, finalizePsbt, sellPsbtTapInternalKey, buildBatchBuyPsbt, finalizeBatchBuyPsbt } from "./sale.js?v=8";
 import { SPECIAL_FILTERS, SHAPE_FILTERS, SHAPE_BY_KEY, CANONICAL_SHAPES, shapeOf, shapeMatches, shapeIcon, specialLabel, rings } from "./filters.js?v=1";
