@@ -3055,7 +3055,7 @@ function bitmapActionHtml(height, addresses) {
     external.sort((a, b) => a.price - b.price);
     const bestExternal = external[0];
     if (bitmapListing) {
-      const listed = `<span class="listed-actions"><button type="button" class="list-link listed" data-list-bitmap="${height}" title="Listed by you — click to edit">${btcLabel(bitmapListing.price)}</button><button type="button" class="list-link" data-list-bitmap="${height}" title="Edit price">Edit</button></span>`;
+      const listed = `<span class="listed-actions"><span class="list-link listed" title="Listed by you">${btcLabel(bitmapListing.price)}</span><button type="button" class="list-link" data-list-bitmap="${height}" title="Edit price">Edit</button></span>`;
       return bestExternal
         ? `<a class="list-link" href="${bestExternal.href}" target="_blank" rel="noopener" title="Your listing on ${bestExternal.market}">Listed by you · ${bestExternal.market}</a>${listed}`
         : listed;
@@ -3098,7 +3098,7 @@ function sealActionHtml(height, addresses) {
   const holdsSeal = Boolean(sealItem && addresses.has(sealItem.seal?.address));
   if (holdsSeal) {
     if (sealListing) {
-      return `<span class="listed-actions"><button type="button" class="list-link listed" data-list="${height}" title="Listed by you — click to edit">${btcLabel(sealListing.price)}</button><button type="button" class="list-link" data-list="${height}" title="Edit price">Edit</button></span>`;
+      return `<span class="listed-actions"><span class="list-link listed" title="Listed by you">${btcLabel(sealListing.price)}</span><button type="button" class="list-link" data-list="${height}" title="Edit price">Edit</button></span>`;
     }
     return `<button type="button" class="list-link" data-list="${height}">List</button>`;
   }
@@ -3169,9 +3169,11 @@ function walletEntry(height, addresses) {
   // seal is missing, Buy when it is for sale elsewhere.
   let sealAction = "";
   if (holdsSeal) {
-    const cls = sealListing ? "list-link listed" : "list-link";
-    const label = sealListing ? btcLabel(sealListing.price) : "List";
-    sealAction = `<button type="button" class="${cls}" data-list="${height}">${label}</button>`;
+    if (sealListing) {
+      sealAction = `<span class="listed-actions"><span class="list-link listed" title="Listed by you">${btcLabel(sealListing.price)}</span><button type="button" class="list-link" data-list="${height}" title="Edit price">Edit</button></span>`;
+    } else {
+      sealAction = `<button type="button" class="list-link" data-list="${height}">List</button>`;
+    }
   } else if (!sealItem) {
     const label = selectedForInscribe ? "✓ Selected" : "Inscribe";
     sealAction = `<button type="button" class="list-link${selectedForInscribe ? " selected" : ""}" data-free-add="${height}">${label}</button>`;
@@ -4611,7 +4613,7 @@ function btcInputValue(price) {
 }
 
 function listDialogHtml(kind, height, listing) {
-  const btc = listing ? btcInputValue(listing.price) : "";
+  const btc = "";
   const needsRelist = Boolean(listing && !listing.psbt);
   const action = listing ? (needsRelist ? "Relist" : "Update price") : "List for sale";
   const cancel = listing ? `<button type="button" class="chip" id="list-cancel">Cancel listing</button>` : "";
