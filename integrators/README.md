@@ -69,6 +69,59 @@ An explorer that shows text inserts no image. On the page of the first inscripti
 
 Insert `glyph.js`. The listing is the first inscription. The picture of that listing is `glyphSvg` of its height. The price is the seller's. Each seal has its own picture. A later copy is not listed as a seal.
 
+## Wallet connect and fees
+
+Seal Protocol adds **0** protocol fee. The only cost is the Bitcoin network fee,
+paid by whoever sends the transaction. The optional support donation (minimum
+330 sats, the dust limit) is not required. See
+[`TRANSPARENCY.md`](../TRANSPARENCY.md) for the full note.
+
+### Connect
+
+- Supported wallets: UniSat, Xverse, OKX, and TAP Wallet. TAP is desktop-only.
+- The site asks for addresses and public key, a BIP-322 message signature for
+  listing or cancelling, and a PSBT signature for inscribing or buying. It never
+  asks for a seed phrase or a private key.
+- Disconnect calls the wallet's own disconnect method. Connect disconnects first
+  so the wallet returns its currently active account.
+- On mobile, the host wallet of the in-app browser is detected and connected
+  directly (OKX also injects a UniSat-compatible provider).
+
+### Listing
+
+- Message: `seal {height} list {price} sats at {timestamp}` (or `bitmap`).
+- Sale PSBT: one input (the inscription UTXO) and one output (the seller, for
+  `postage + price`), signed with `SIGHASH_SINGLE|ANYONECANPAY` (0x83).
+- `POST /api/list` with `kind`, `height`, `price`, `address`, `seller`,
+  `timestamp`, `signature`, `psbt`, `satpoint`, `id`.
+- The server verifies the BIP-322 signature, the PSBT structure, the satpoint,
+  the seller address, the payment value, the sighash, and that the UTXO carries
+  only this inscription. A listing is marked `sold` when the inscription moves.
+
+### Cancel
+
+- Message: `seal {height} cancel at {timestamp}` (or `bitmap`).
+- `POST /api/cancel` with `kind`, `height`, `address`, `timestamp`, `signature`.
+  The signer must be the seller of the listing.
+
+### Buying
+
+- The seller's signature commits to the payment output at the same index as the
+  inscription input. The buyer adds two dummy inputs, the seller input, the
+  payment inputs, the inscription output, the seller payment, fresh dummies and
+  change, then signs its own inputs with `SIGHASH_ALL`.
+- Batch buy: seller `k` is at input index `2+k` and its payment output is at the
+  same index; all inscription sats land in the buyer's inscription output.
+- After broadcast, `POST /api/refresh` asks the server to re-check the active
+  listings immediately.
+
+### Code
+
+- `js/wallet.js` — wallet adapters and signing.
+- `js/sale.js` — sale PSBT, single and batch buy.
+- `js/inscribe.js` — commit/reveal, UTXO selection, CPFP.
+- `market.py` — listing API and validation.
+
 ## Files
 
 | File | Insert it | Do not insert it |

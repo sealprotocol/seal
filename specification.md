@@ -59,3 +59,9 @@ The left five columns are 45 bits. Nine rows, five bits in each row. The mirror 
 ## What an indexer stores
 
 For each seal: the inscription id, the height, and the confirmation order that made it first. A second inscription of the same text gets no seal.
+
+## Fees and custody
+
+Seal Protocol adds no protocol fee. The only cost is the Bitcoin network fee, paid by whoever sends the transaction. Listing and cancelling are signed messages and cost no network fee; buying and inscribing pay the network fee. An optional support donation (minimum 330 sats, the dust limit) is not required.
+
+The site never holds a seal, a coin, or a key. It builds messages and PSBTs in the browser and asks the wallet to sign them. It never asks for a seed phrase or a private key. The technical note is in `TRANSPARENCY.md`.
