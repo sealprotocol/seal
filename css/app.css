@@ -1898,6 +1898,11 @@ body.has-tray { padding-bottom: 72px; }
 .seal .seller { color: var(--muted); }
 
 #market-made .seal { cursor: default; }
+#market-made .seal.selectable { cursor: pointer; }
+.seal.selected {
+  border-color: var(--orange);
+  box-shadow: 0 0 0 1px var(--orange), 0 0 14px rgba(247, 147, 26, 0.35);
+}
 
 .list-form {
   display: grid;

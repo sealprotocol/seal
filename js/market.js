@@ -324,10 +324,11 @@ function sealByHeight(height) {
   return seals.find((seal) => Number(seal.height) === Number(height)) || null;
 }
 
-function sealCard(seal, block, extra = "", listing = null) {
+function sealCard(seal, block, extra = "", listing = null, selected = false, selectable = false) {
   const badge = verifyBadge("seal", block.height, listing);
+  const classes = `seal${selectable ? " selectable" : ""}${selected ? " selected" : ""}`;
   return `
-    <article class="seal" data-height="${block.height}" data-kind="seal">
+    <article class="${classes}" data-height="${block.height}" data-kind="seal">
       ${glyphImage(block)}
       <div>
         <span class="seal-title">${block.height}.seal${badge}</span>
@@ -337,7 +338,7 @@ function sealCard(seal, block, extra = "", listing = null) {
   `;
 }
 
-function bitmapCard(listing, extra = "") {
+function bitmapCard(listing, extra = "", selected = false, selectable = false) {
   const height = Number(listing.height);
   if (!bitmapSvgCache.has(height)) scheduleBitmap(height);
   const picture = bitmapSvgCache.has(height)
@@ -345,8 +346,9 @@ function bitmapCard(listing, extra = "") {
     : bitmapGlyph(height);
   const id = String(listing.id || "");
   const badge = verifyBadge("bitmap", height, listing);
+  const classes = `seal${selectable ? " selectable" : ""}${selected ? " selected" : ""}`;
   return `
-    <article class="seal" data-height="${height}" data-kind="bitmap">
+    <article class="${classes}" data-height="${height}" data-kind="bitmap">
       ${picture}
       <div>
         <span class="seal-title">${height}.bitmap${badge}</span>
@@ -379,19 +381,17 @@ function renderSale() {
   const rows = filteredListings()
     .map((listing) => {
       const key = `${listingKind(listing)}:${listing.height}`;
+      const selected = selectedListings.has(key);
+      const selectable = Boolean(listing.psbt);
       const buy = listing.psbt
-        ? `<label class="buy-select"><input type="checkbox" data-select="${key}"${selectedListings.has(key) ? " checked" : ""}> <span>Select</span></label>
-           <button type="button" class="list-link listed" data-buy="${key}" title="Buy on .seal market">Buy · ${btcLabel(listing.price)}</button>`
+        ? `<button type="button" class="list-link listed" data-buy="${key}" title="Buy on .seal market">Buy · ${btcLabel(listing.price)}<span class="usd">${usdForSats(listing.price, btcPrice)}</span></button>`
         : "";
-      const extra = `
-        <small class="usd">${usdForSats(listing.price, btcPrice)}</small>
-        ${buy}
-      `;
-      if (listingKind(listing) === "bitmap") return bitmapCard(listing, extra);
+      const extra = buy;
+      if (listingKind(listing) === "bitmap") return bitmapCard(listing, extra, selected, selectable);
       const seal = sealByHeight(listing.height);
       const block = seal ? storedBlock(seal) : null;
       if (!seal || !block) return "";
-      return sealCard(seal, block, extra, listing);
+      return sealCard(seal, block, extra, listing, selected, selectable);
     })
     .filter(Boolean);
   if (!rows.length) {
@@ -2464,21 +2464,19 @@ marketMade.addEventListener("click", (event) => {
     return;
   }
   const buyButton = event.target.closest("[data-buy]");
-  if (!buyButton) return;
-  const [kind, h] = buyButton.dataset.buy.split(":");
-  openBuyDialog(kind, Number(h));
-});
-
-marketTrust?.addEventListener("click", (event) => {
-  event.stopPropagation();
-  openTrustPop(marketTrust);
-});
-
-marketMade.addEventListener("change", (event) => {
-  const box = event.target.closest("[data-select]");
-  if (!box) return;
-  if (box.checked) selectedListings.add(box.dataset.select);
-  else selectedListings.delete(box.dataset.select);
+  if (buyButton) {
+    const [kind, h] = buyButton.dataset.buy.split(":");
+    openBuyDialog(kind, Number(h));
+    return;
+  }
+  const card = event.target.closest(".seal.selectable");
+  if (!card) return;
+  const kind = card.dataset.kind;
+  const height = Number(card.dataset.height);
+  const key = `${kind}:${height}`;
+  if (selectedListings.has(key)) selectedListings.delete(key);
+  else selectedListings.add(key);
+  card.classList.toggle("selected", selectedListings.has(key));
   updateBatchButton();
 });
 
