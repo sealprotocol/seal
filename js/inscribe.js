@@ -81,6 +81,12 @@ function engine() {
   return enginePromise;
 }
 
+// Warm the vendored crypto bundle while the inscribe dialog is open, so the
+// first click on a wallet does not wait for the download and parse.
+export async function preload() {
+  await engine();
+}
+
 function netOf(btc, network) {
   return !network || network === "mainnet" ? btc.NETWORK : btc.TEST_NETWORK;
 }
@@ -545,18 +551,29 @@ export async function fetchInscribedOutpoints(address) {
 // Second independent index (blockspace.to, an `ord` server) via our proxy: the
 // outpoints of an address that are clean (no inscriptions, no runes). Mainnet
 // only. Returns null if the proxy is unreachable, so the caller can fall back to
-// the UniSat-only check instead of blocking the inscription.
+// the UniSat-only check instead of blocking the inscription. A failure is cached
+// for a few minutes: the check is optional and must not add a long wait.
+let blockspaceDownUntil = 0;
+
 export async function fetchCleanOutpoints(address) {
+  if (Date.now() < blockspaceDownUntil) return null;
   const url = `/api/blockspace/outputs/${encodeURIComponent(address)}?type=cardinal`;
   let data;
   try {
-    const res = await fetch(url, { signal: AbortSignal.timeout(20000) });
-    if (!res.ok) return null;
+    const res = await fetch(url, { signal: AbortSignal.timeout(4000) });
+    if (!res.ok) {
+      blockspaceDownUntil = Date.now() + 5 * 60 * 1000;
+      return null;
+    }
     data = await res.json();
   } catch {
+    blockspaceDownUntil = Date.now() + 5 * 60 * 1000;
     return null;
   }
-  if (!Array.isArray(data)) return null;
+  if (!Array.isArray(data)) {
+    blockspaceDownUntil = Date.now() + 5 * 60 * 1000;
+    return null;
+  }
   const out = new Set();
   for (const u of data) {
     const op = u?.outpoint;
