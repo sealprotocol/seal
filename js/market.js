@@ -1912,7 +1912,8 @@ function btcInputValue(price) {
 
 function listDialogHtml(kind, height, listing) {
   const btc = listing ? btcInputValue(listing.price) : "";
-  const action = listing ? "Update price" : "List for sale";
+  const needsRelist = Boolean(listing && !listing.psbt);
+  const action = listing ? (needsRelist ? "Relist" : "Update price") : "List for sale";
   const cancel = listing ? `<button type="button" class="chip" id="list-cancel">Cancel listing</button>` : "";
   let top;
   if (kind === "bitmap") {
@@ -1946,9 +1947,9 @@ function listDialogHtml(kind, height, listing) {
         <input id="list-price" name="price" inputmode="decimal" autocomplete="off" spellcheck="false" placeholder="price in BTC" value="${btc}">
         <span class="usd" id="list-usd"></span>
       </div>
+      <p class="result" id="list-note" role="status"></p>
       <button type="submit" class="inscribe">${action}</button>
       ${cancel}
-      <p class="result" id="list-note" role="status"></p>
     </form>
   `;
 }
@@ -1983,8 +1984,19 @@ function validateListPrice() {
   const listing = listingFor(listDialogKind, listDialogHeight);
   const btc = Number(listDialogBody.querySelector("#list-price")?.value);
   const price = Math.round(btc * 1e8);
-  const valid = Number.isFinite(btc) && btc > 0 && price >= 1000 && price % 1000 === 0 && (!listing || price !== Number(listing.price));
+  const needsRelist = Boolean(listing && !listing.psbt);
+  const valid = Number.isFinite(btc) && btc > 0 && price >= 1000 && price % 1000 === 0 && (!listing || needsRelist || price !== Number(listing.price));
   submit.disabled = !valid;
+  const note = listDialogBody.querySelector("#list-note");
+  const hint = "Same price as the current listing. Change the price to update.";
+  if (note && !note.textContent.startsWith("Could not")) {
+    if (Number.isInteger(price) && listing && listing.psbt && price === Number(listing.price)) {
+      note.className = "result";
+      note.textContent = hint;
+    } else if (note.textContent === hint) {
+      note.textContent = "";
+    }
+  }
 }
 
 function repaintListDialog(message, bad) {
