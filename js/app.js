@@ -2138,13 +2138,17 @@ async function inscribeWithWallet(heights, target) {
     // wallet list (getDirtyOutpoints) is authoritative and local, so we skip the
     // server-side UniSat proxy for it; other wallets use the proxy.
     const isUnisat = connected.id === "unisat";
-    const [availUtxos, dirtyKeys, bsClean] = await Promise.all([
-      INSCRIBE_NET === "mainnet" ? mod.fetchAvailableUtxos(addrs.payment.address) : Promise.resolve(null),
+    // Check confirmed coins first so an address with only pending coins fails
+    // fast with a clear message instead of waiting for the slower indexes.
+    const availUtxos = INSCRIBE_NET === "mainnet" ? await mod.fetchAvailableUtxos(addrs.payment.address) : null;
+    let utxos = availUtxos && availUtxos.length ? availUtxos : await mod.fetchUtxos(addrs.payment.address, INSCRIBE_NET);
+    if (!utxos.length) {
+      throw new Error(`No confirmed coins in the payment address (${addrs.payment.address}). Wait for your pending transaction to confirm, or use an address with confirmed BTC.`);
+    }
+    const [dirtyKeys, bsClean] = await Promise.all([
       getDirtyOutpoints(connected.id).catch(() => new Set()),
       INSCRIBE_NET === "mainnet" ? mod.fetchCleanOutpoints(addrs.payment.address) : Promise.resolve(null),
     ]);
-    let utxos = availUtxos && availUtxos.length ? availUtxos : await mod.fetchUtxos(addrs.payment.address, INSCRIBE_NET);
-    if (!utxos.length) throw new Error("No confirmed coins in the payment address.");
     // Non-UniSat wallets have no local inscription list: ask the server-side
     // UniSat index through our proxy.
     if (INSCRIBE_NET === "mainnet" && !isUnisat) {
@@ -4357,7 +4361,7 @@ async function supportWithWallet(amountSats) {
     throw new Error("Your wallet is on a testnet, but the site is on mainnet. Switch the wallet to mainnet.");
   }
   const utxos = await mod.fetchUtxos(addrs.payment.address, INSCRIBE_NET);
-  if (!utxos.length) throw new Error("No confirmed coins in the payment address.");
+  if (!utxos.length) throw new Error(`No confirmed coins in the payment address (${addrs.payment.address}). Wait for your pending transaction to confirm, or use an address with confirmed BTC.`);
   const plan = await mod.buildDonationPsbt({
     paymentAddress: addrs.payment.address,
     paymentPubkey: addrs.payment.pubkey,
