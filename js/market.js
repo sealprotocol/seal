@@ -259,10 +259,14 @@ function renderSale() {
   marketMade.className = marketView === "list" ? "gallery list" : "gallery";
   const rows = filteredListings()
     .map((listing) => {
+      const buy = listing.psbt
+        ? `<button type="button" class="list-link listed" data-buy="${listingKind(listing)}:${listing.height}" title="Buy on .seal market">Buy · ${btcLabel(listing.price)}</button>`
+        : "";
       const extra = `
         <b class="price">${sats(listing.price)}</b>
         <small class="usd">${usdForSats(listing.price, btcPrice)}</small>
         <small class="seller">${escapeText(shortAddress(sellerOf(listing)))}</small>
+        ${buy}
       `;
       if (listingKind(listing) === "bitmap") return bitmapCard(listing, extra);
       const seal = sealByHeight(listing.height);
@@ -2003,6 +2007,13 @@ walletDrawerCopy?.addEventListener("click", async () => {
   copyTimer = setTimeout(() => {
     walletDrawerCopy.textContent = before;
   }, 1500);
+});
+
+marketMade.addEventListener("click", (event) => {
+  const buyButton = event.target.closest("[data-buy]");
+  if (!buyButton) return;
+  const [kind, h] = buyButton.dataset.buy.split(":");
+  openBuyDialog(kind, Number(h));
 });
 
 yourWallet.addEventListener("click", (event) => {
