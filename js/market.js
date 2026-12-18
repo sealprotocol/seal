@@ -384,7 +384,6 @@ function renderSale() {
            <button type="button" class="list-link listed" data-buy="${key}" title="Buy on .seal market">Buy · ${btcLabel(listing.price)}</button>`
         : "";
       const extra = `
-        <b class="price">${sats(listing.price)}</b>
         <small class="usd">${usdForSats(listing.price, btcPrice)}</small>
         ${buy}
       `;
