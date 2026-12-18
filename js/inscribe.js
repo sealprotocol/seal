@@ -103,8 +103,10 @@ function estimateCommitVsize(nIn, payType, hasChange, extraOut = 0) {
   return Math.ceil(base) + 10; // +10 vB safety margin
 }
 
-// Select confirmed UTXOs until they cover the commit value plus the commit fee.
-function selectCoins(utxos, commitValue, rate, payType, extraOut = 0) {
+// Select UTXOs until they cover the commit value plus the commit fee. When
+// `cpfp` is given (the commit spends an unconfirmed coin), the commit fee is
+// raised so the parent+commit package reaches the target fee rate.
+function selectCoins(utxos, commitValue, rate, payType, extraOut = 0, cpfp = null) {
   const sorted = [...utxos].sort((a, b) => b.value - a.value);
   const selected = [];
   let total = 0n;
@@ -112,10 +114,15 @@ function selectCoins(utxos, commitValue, rate, payType, extraOut = 0) {
     selected.push(utxo);
     total += BigInt(utxo.value);
     const vsize = estimateCommitVsize(selected.length, payType, true, extraOut);
-    const fee = BigInt(Math.ceil(vsize * rate));
+    let fee = BigInt(Math.ceil(vsize * rate));
+    if (cpfp) {
+      const packageFee = BigInt(Math.ceil(cpfp.targetRate * (cpfp.parentVsize + vsize)));
+      const needed = packageFee - cpfp.parentFee;
+      if (needed > fee) fee = needed;
+    }
     if (total >= commitValue + fee + DUST) return { selected, total, fee };
   }
-  throw new Error("Not enough confirmed balance to inscribe.");
+  throw new Error("Not enough balance to inscribe.");
 }
 
 // Build and sign the reveal transaction (signed by the temp key, not the wallet).
@@ -156,6 +163,7 @@ export async function planInscription({
   feeAddress = "",
   utxos,
   network = "mainnet",
+  cpfp = null,
 }) {
   const { btc, p2tr_ord_reveal, OutOrdinalReveal } = await engine();
   const net = netOf(btc, network);
@@ -204,7 +212,7 @@ export async function planInscription({
   const payType = payDec.type;
   const tapInternalKey = payType === "tr" ? xonly(paymentPubkey) : undefined;
 
-  const { selected, total, fee: commitFee } = selectCoins(utxos, commitValue + projectFee, rate, payType, extraOut);
+  const { selected, total, fee: commitFee } = selectCoins(utxos, commitValue + projectFee, rate, payType, extraOut, cpfp);
 
   const commit = new btc.Transaction({ customScripts });
   for (const utxo of selected) {
@@ -456,6 +464,27 @@ export async function buildDonationPsbt({ paymentAddress, paymentPubkey, utxos, 
 }
 
 // --- network helpers ---
+
+// Read a pending transaction's fee and vsize, for CPFP when the commit spends
+// an unconfirmed coin.
+export async function fetchTxInfo(txid, network = "mainnet") {
+  const { mempools } = netConfig(network);
+  let lastError;
+  for (const base of mempools) {
+    try {
+      const res = await fetch(`${base}/tx/${encodeURIComponent(txid)}`, { signal: AbortSignal.timeout(15000) });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = await res.json();
+      const weight = Number(data?.weight);
+      const fee = Number(data?.fee);
+      if (!Number.isFinite(weight) || !Number.isFinite(fee)) throw new Error("Missing fee/weight");
+      return { fee: BigInt(Math.round(fee)), vsize: Math.ceil(weight / 4) };
+    } catch (error) {
+      lastError = error;
+    }
+  }
+  throw new Error(`Could not read the pending transaction (${network}, ${txid}): ${lastError?.message || "network error"}`);
+}
 
 // Fetch UTXOs for an address from the first reachable mempool. By default only
 // confirmed coins are returned; pass { includeUnconfirmed: true } to also see

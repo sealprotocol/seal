@@ -2116,7 +2116,7 @@ async function inscribeWithWallet(heights, target) {
   const rate = selectedFeeRate();
   show("result", batch ? `Preparing ${unique.length} inscriptions…` : "Preparing the inscription…");
   try {
-    const mod = await import("./inscribe.js?v=12");
+    const mod = await import("./inscribe.js?v=13");
     const addrs = await getAddresses(connected.id);
     historyScope = addrs.ordinals.address || historyScope;
     try { localStorage.setItem("seal.inscribe.address", historyScope); } catch {}
@@ -2138,16 +2138,26 @@ async function inscribeWithWallet(heights, target) {
     // wallet list (getDirtyOutpoints) is authoritative and local, so we skip the
     // server-side UniSat proxy for it; other wallets use the proxy.
     const isUnisat = connected.id === "unisat";
-    // Check confirmed coins first so an address with only pending coins fails
-    // fast with a clear message instead of waiting for the slower indexes.
+    // Check confirmed coins first. If there are none, fall back to the pending
+    // change from a recent purchase and boost the commit fee (CPFP) so the
+    // parent and the commit can confirm together.
     const availUtxos = INSCRIBE_NET === "mainnet" ? await mod.fetchAvailableUtxos(addrs.payment.address) : null;
     let utxos = availUtxos && availUtxos.length ? availUtxos : await mod.fetchUtxos(addrs.payment.address, INSCRIBE_NET);
+    let usingPending = false;
+    if (!utxos.length) {
+      const all = await mod.fetchUtxos(addrs.payment.address, INSCRIBE_NET, { includeUnconfirmed: true });
+      const pending = all.filter((u) => !u.confirmed);
+      if (pending.length) {
+        utxos = pending;
+        usingPending = true;
+      }
+    }
     if (!utxos.length) {
       throw new Error(`No confirmed coins in the payment address (${addrs.payment.address}). Wait for your pending transaction to confirm, or use an address with confirmed BTC.`);
     }
     const [dirtyKeys, bsClean] = await Promise.all([
       getDirtyOutpoints(connected.id).catch(() => new Set()),
-      INSCRIBE_NET === "mainnet" ? mod.fetchCleanOutpoints(addrs.payment.address) : Promise.resolve(null),
+      INSCRIBE_NET === "mainnet" && !usingPending ? mod.fetchCleanOutpoints(addrs.payment.address) : Promise.resolve(null),
     ]);
     // Non-UniSat wallets have no local inscription list: ask the server-side
     // UniSat index through our proxy.
@@ -2156,9 +2166,16 @@ async function inscribeWithWallet(heights, target) {
     }
     let clean = utxos.filter((u) => !dirtyKeys.has(`${u.txid}:${u.vout}`));
     // blockspace.to (an independent `ord` index): use a coin only if it is also
-    // in its clean set. If it is unreachable, fall back to the UniSat-only result.
+    // in its clean set. Skip it for pending coins (the index only sees confirmed
+    // outputs).
     if (bsClean) clean = clean.filter((u) => bsClean.has(`${u.txid}:${u.vout}`));
     if (!clean.length) throw new Error("No clean coin in this address (all carry inscriptions or are not confirmed clean by both indexes). Use a fresh address.");
+    let cpfp = null;
+    if (usingPending) {
+      const parent = await mod.fetchTxInfo(clean[0].txid, INSCRIBE_NET);
+      cpfp = { parentFee: parent.fee, parentVsize: parent.vsize, targetRate: rate };
+      show("result", "No confirmed coins: using your pending change with a boosted fee (CPFP)…");
+    }
 
     show("result", batch ? `Building the batch commit (${unique.length} seals)…` : "Building the commit…");
     const plan = await mod.planInscription({
@@ -2173,6 +2190,7 @@ async function inscribeWithWallet(heights, target) {
       feeAddress: SEAL_FEE_ADDRESS,
       utxos: clean,
       network: INSCRIBE_NET,
+      cpfp,
     });
 
     show("result", batch ? `Sign one commit for ${unique.length} seals in your wallet…` : "Sign the commit transaction in your wallet…");
@@ -4076,7 +4094,7 @@ let pendingCommitVsize = 0;
 let historyExpanded = false;
 
 async function renderHistory() {
-  const mod = await import("./inscribe.js?v=12");
+  const mod = await import("./inscribe.js?v=13");
   // The log is per wallet: show it only while a wallet is connected, and only
   // for the current network, so testnet inscriptions never leak onto mainnet.
   if (!connected) {
@@ -4173,7 +4191,7 @@ function showBumpEditor(button) {
 
 async function bumpPendingAt(rate, button) {
   if (!pendingRecord) return;
-  const mod = await import("./inscribe.js?v=12");
+  const mod = await import("./inscribe.js?v=13");
   const record = pendingRecord;
   const net = record.network || "mainnet";
   const label = button.textContent;
@@ -4226,7 +4244,7 @@ async function bumpPendingAt(rate, button) {
 
 async function rebroadcastPending(button) {
   if (!pendingRecord) return;
-  const mod = await import("./inscribe.js?v=12");
+  const mod = await import("./inscribe.js?v=13");
   const record = pendingRecord;
   const net = record.network || "mainnet";
   const label = button.textContent;
@@ -4354,7 +4372,7 @@ function supportWalletPickerHtml(note = "") {
 }
 
 async function supportWithWallet(amountSats) {
-  const mod = await import("./inscribe.js?v=12");
+  const mod = await import("./inscribe.js?v=13");
   const addrs = await getAddresses(connected.id);
   const isMainnetAddr = /^(bc1|[13])/i.test(addrs.payment.address);
   if (INSCRIBE_NET === "mainnet" && !isMainnetAddr) {
