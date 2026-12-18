@@ -1267,9 +1267,13 @@ function bitmapActionHtml(height, addresses) {
     if (markets?.ow?.price) external.push({ market: "Ordinals Wallet", price: markets.ow.price, href: `https://ordinalswallet.com/inscription/${encodeURIComponent(markets.ow.id)}` });
     external.sort((a, b) => a.price - b.price);
     const bestExternal = external[0];
-    const cls = bitmapListing ? "list-link listed" : "list-link";
-    const label = bitmapListing ? btcLabel(bitmapListing.price) : "List";
-    const listButton = `<button type="button" class="${cls}" data-list-bitmap="${height}">${label}</button>`;
+    if (bitmapListing) {
+      const listed = `<span class="listed-actions"><button type="button" class="list-link listed" data-list-bitmap="${height}" title="Listed by you — click to edit">${btcLabel(bitmapListing.price)}</button><button type="button" class="list-link" data-list-bitmap="${height}" title="Edit price">Edit</button></span>`;
+      return bestExternal
+        ? `<a class="list-link" href="${bestExternal.href}" target="_blank" rel="noopener" title="Your listing on ${bestExternal.market}">Listed by you · ${bestExternal.market}</a>${listed}`
+        : listed;
+    }
+    const listButton = `<button type="button" class="list-link" data-list-bitmap="${height}">List</button>`;
     return bestExternal
       ? `<a class="list-link" href="${bestExternal.href}" target="_blank" rel="noopener" title="Your listing on ${bestExternal.market}">Listed by you · ${bestExternal.market}</a>${listButton}`
       : listButton;
@@ -1303,9 +1307,10 @@ function sealActionHtml(height, addresses) {
   const sealListing = listingFor("seal", height);
   const holdsSeal = Boolean(seal && addresses.has(seal.address));
   if (holdsSeal) {
-    const cls = sealListing ? "list-link listed" : "list-link";
-    const label = sealListing ? btcLabel(sealListing.price) : "List";
-    return `<button type="button" class="${cls}" data-list-seal="${height}">${label}</button>`;
+    if (sealListing) {
+      return `<span class="listed-actions"><button type="button" class="list-link listed" data-list-seal="${height}" title="Listed by you — click to edit">${btcLabel(sealListing.price)}</button><button type="button" class="list-link" data-list-seal="${height}" title="Edit price">Edit</button></span>`;
+    }
+    return `<button type="button" class="list-link" data-list-seal="${height}">List</button>`;
   }
   if (sealListing) {
     if (addresses.has(sellerOf(sealListing))) return `<a class="list-link" href="/market.html" title="Your listing">Listed by you</a>`;

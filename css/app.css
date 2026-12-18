@@ -545,6 +545,20 @@ button.chip.on {
 .wb-slot .list-link { margin-top: 6px; }
 .wb-actions .list-link:hover,
 .wb-slot .list-link:hover { border-color: var(--orange); color: var(--orange); }
+
+/* Listed by you: price + Edit on one line, inside the seal/bitmap column. */
+.listed-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: nowrap;
+}
+.listed-actions .list-link {
+  padding: 3px 6px;
+  font-size: 10px;
+  white-space: nowrap;
+}
+
 .wb-actions .list-link.listed,
 .wb-slot .list-link.listed { border-color: var(--orange); color: var(--orange); }
 .wb-actions .list-link .usd,
