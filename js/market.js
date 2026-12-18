@@ -185,6 +185,7 @@ function openVerifyPop(anchor, kind, height) {
   const id = kind === "seal" ? (seal?.id || listing.id || "") : (listing.id || "");
   const holder = kind === "seal" ? (seal?.address || listing.seller || "") : (listing.seller || "");
   const confirmed = kind === "seal" ? Number(seal?.confirmed || 0) : 0;
+  const txCount = kind === "seal" ? Number(seal?.tx_count || 0) : 0;
   const method = kind === "seal"
     ? `First inscription of ${height}.seal`
     : (height < 840000 ? "BitmapOCI on-chain index" : "Earliest copy in the block scan");
@@ -206,6 +207,7 @@ function openVerifyPop(anchor, kind, height) {
       <dt>Inscription</dt><dd>${idLink}</dd>
       <dt>Holder</dt><dd>${holderLink}</dd>
       ${confirmed ? `<dt>Confirmed</dt><dd>block ${confirmed.toLocaleString("en-US", { useGrouping: false })}</dd>` : ""}
+      ${txCount ? `<dt>Transactions</dt><dd>${txCount.toLocaleString("en-US", { useGrouping: false })}</dd>` : ""}
     </dl>
     <p class="verify-pop-note">Checked by the market server when listed: the first valid inscription and its holder.</p>
   `;
@@ -323,15 +325,12 @@ function sealByHeight(height) {
 }
 
 function sealCard(seal, block, extra = "", listing = null) {
-  const inscription = `https://ordinals.com/inscription/${encodeURIComponent(seal.id)}`;
   const badge = verifyBadge("seal", block.height, listing);
   return `
     <article class="seal" data-height="${block.height}" data-kind="seal">
       ${glyphImage(block)}
       <div>
         <span class="seal-title">${block.height}.seal${badge}</span>
-        <small>${Number(block.tx_count).toLocaleString("en-US", { useGrouping: false })} tx</small>
-        <a href="${inscription}" title="${escapeText(seal.id)}">${escapeText(shortId(seal.id))}</a>
         ${extra}
       </div>
     </article>
@@ -345,15 +344,12 @@ function bitmapCard(listing, extra = "") {
     ? dataImage(bitmapSvgCache.get(height), `${height}.bitmap.svg`)
     : bitmapGlyph(height);
   const id = String(listing.id || "");
-  const inscription = `https://ordinals.com/inscription/${encodeURIComponent(id)}`;
   const badge = verifyBadge("bitmap", height, listing);
   return `
     <article class="seal" data-height="${height}" data-kind="bitmap">
       ${picture}
       <div>
         <span class="seal-title">${height}.bitmap${badge}</span>
-        <small>bitmap</small>
-        <a href="${inscription}" title="${escapeText(id)}">${escapeText(shortId(id))}</a>
         ${extra}
       </div>
     </article>
@@ -390,7 +386,6 @@ function renderSale() {
       const extra = `
         <b class="price">${sats(listing.price)}</b>
         <small class="usd">${usdForSats(listing.price, btcPrice)}</small>
-        <small class="seller">${escapeText(shortAddress(sellerOf(listing)))}</small>
         ${buy}
       `;
       if (listingKind(listing) === "bitmap") return bitmapCard(listing, extra);
@@ -1780,7 +1775,6 @@ function openBuyDialog(kind, height) {
       <div>
         <h3 id="buy-dialog-title">${height}.${kind}</h3>
         <p class="facts">Price ${btcLabel(listing.price)}</p>
-        <p class="mono muted">Seller ${escapeText(shortAddress(sellerOf(listing)))}</p>
       </div>
     </div>
     <p class="facts">The buyer pays the price and receives the same inscription, in one transaction. The seller's signature is already in the listing; your wallet signs the rest.</p>
