@@ -130,7 +130,9 @@ const PROVIDERS = [
       if (typeof btc.connect === "function") accounts = okxAccounts(await btc.connect());
       if (!accounts && typeof btc.getAccounts === "function") accounts = okxAccounts(await btc.getAccounts());
       if (!accounts) throw new Error("OKX has no account method");
-      return accounts;
+      // OKX can return every account in the wallet; only the active one (first)
+      // belongs to this connection, so other accounts are not treated as owned.
+      return accounts.slice(0, 1);
     },
     // OKX exposes a single active address. It must be Taproot to inscribe.
     addresses: async () => {
