@@ -245,3 +245,136 @@ export async function finalizeBuyPsbt({ signedBuyPsbt, sellPsbt, network = "main
     throw new Error(`${error.message}; inputs ${fields.join(" ")}; finalize ${failures.join("; ") || "ok"}`);
   }
 }
+
+// Parse a seller's sale PSBT (one input, one output) into the pieces a batch
+// buy needs. The seller signed input 0 with SIGHASH_SINGLE|ANYONECANPAY, so the
+// batch transaction must keep that input at the same index as its payment
+// output.
+export async function parseSellPsbt(sellPsbt) {
+  const { btc } = await engine();
+  const tx = btc.Transaction.fromPSBT(b64decode(sellPsbt));
+  if (tx.inputsLength !== 1 || tx.outputsLength !== 1) {
+    throw new Error("The sale PSBT must have one input and one output.");
+  }
+  const input = tx.getInput(0);
+  const output = tx.getOutput(0);
+  const witness = input.witnessUtxo;
+  if (!witness) throw new Error("The sale PSBT input has no witness UTXO.");
+  return {
+    txid: toHex(input.txid),
+    vout: Number(input.index),
+    value: BigInt(witness.amount),
+    script: witness.script,
+    paymentValue: BigInt(output.amount),
+    paymentScript: output.script,
+    tapInternalKey: input.tapInternalKey ? Uint8Array.from(input.tapInternalKey) : null,
+  };
+}
+
+// A batch buy: one transaction that buys several inscriptions from different
+// sellers. Layout (n listings):
+//   inputs:  #0 dummy  #1 dummy  #2..n+1 seller inputs  #n+2.. payment (buyer)
+//   outputs: #0 dummy  #1 inscription output (all sats)  #2..n+1 seller payments
+//            #n+2.. fresh dummies and change
+// Seller k's input is at index 2+k and its payment output is at the same index,
+// so each seller's SIGHASH_SINGLE|ANYONECANPAY signature stays valid. The dummy
+// output and the inscription output are sized so every inscription sat lands in
+// output #1 (the buyer's ordinals address).
+export async function buildBatchBuyPsbt({
+  listings, // [{ sellPsbt, satpoint, price }]
+  buyerAddress,
+  buyerPubkey,
+  buyerTokenReceiveAddress,
+  dummyUtxos,
+  paymentUtxos,
+  feeRate,
+  network = "mainnet",
+}) {
+  const { btc } = await engine();
+  const net = netOf(btc, network);
+  if (!Array.isArray(listings) || !listings.length) throw new Error("No listings to buy.");
+  if (!dummyUtxos || dummyUtxos.length < 2) throw new Error("Two dummy UTXOs are required.");
+  const sellers = [];
+  for (const listing of listings) {
+    const seller = await parseSellPsbt(listing.sellPsbt);
+    const match = /^([0-9a-f]{64}):(\d+):(\d+)$/i.exec(String(listing.satpoint || ""));
+    if (!match) throw new Error("A listing has no valid satpoint.");
+    if (seller.txid.toLowerCase() !== match[1].toLowerCase() || seller.vout !== Number(match[2])) {
+      throw new Error("A sale PSBT does not match its satpoint.");
+    }
+    const price = BigInt(listing.price);
+    if (seller.paymentValue !== seller.value + price) {
+      throw new Error("A sale PSBT does not pay the listing price.");
+    }
+    sellers.push({ seller, offset: Number(match[3]), price });
+  }
+  const d1 = BigInt(dummyUtxos[0].value);
+  const d2 = BigInt(dummyUtxos[1].value);
+  const offset0 = sellers[0].offset;
+  const maxOffset = Math.max(...sellers.map((item) => item.offset));
+  const sumValue = sellers.reduce((acc, item) => acc + item.seller.value, 0n);
+  const dummyOutputValue = d1 + d2 + BigInt(offset0);
+  const inscriptionValue = sumValue + BigInt(maxOffset - offset0) + 1n;
+
+  const psbt = new btc.Transaction();
+  psbt.addInput(inputFor(btc, net, dummyUtxos[0], buyerAddress, buyerPubkey));
+  psbt.addInput(inputFor(btc, net, dummyUtxos[1], buyerAddress, buyerPubkey));
+  for (const item of sellers) {
+    const input = {
+      txid: item.seller.txid,
+      index: item.seller.vout,
+      witnessUtxo: { script: item.seller.script, amount: item.seller.value },
+    };
+    if (item.seller.tapInternalKey) input.tapInternalKey = item.seller.tapInternalKey;
+    psbt.addInput(input);
+  }
+  let totalIn = d1 + d2 + sumValue;
+  for (const utxo of paymentUtxos) {
+    psbt.addInput(inputFor(btc, net, utxo, buyerAddress, buyerPubkey));
+    totalIn += BigInt(utxo.value);
+  }
+
+  psbt.addOutputAddress(buyerAddress, dummyOutputValue, net);
+  psbt.addOutputAddress(buyerTokenReceiveAddress, inscriptionValue, net);
+  for (const item of sellers) {
+    psbt.addOutput({ script: item.seller.paymentScript, amount: item.seller.paymentValue });
+  }
+  psbt.addOutputAddress(buyerAddress, DUMMY_VALUE, net);
+  psbt.addOutputAddress(buyerAddress, DUMMY_VALUE, net);
+
+  const nIn = psbt.inputsLength;
+  const nOut = psbt.outputsLength + 1;
+  const vsize = 10 + nIn * 68 + nOut * 34 + 10;
+  const fee = BigInt(Math.ceil(vsize * Math.max(1, Number(feeRate) || 1)));
+  const totalOut = dummyOutputValue + inscriptionValue + sellers.reduce((acc, item) => acc + item.seller.paymentValue, 0n) + DUMMY_VALUE * 2n;
+  const change = totalIn - totalOut - fee;
+  if (change < 0n) throw new Error("Not enough funds to buy these inscriptions.");
+  if (change >= DUST) psbt.addOutputAddress(buyerAddress, change, net);
+  return b64encode(psbt.toPSBT(0));
+}
+
+// Merge every seller's signature into the batch transaction, finalize and
+// return the raw transaction. Seller k is at input index 2+k.
+export async function finalizeBatchBuyPsbt({ signedBuyPsbt, sellPsbts, network = "mainnet" }) {
+  const { btc } = await engine();
+  const buyer = btc.Transaction.fromPSBT(b64decode(signedBuyPsbt));
+  for (let k = 0; k < sellPsbts.length; k += 1) {
+    const seller = btc.Transaction.fromPSBT(b64decode(sellPsbts[k]));
+    const sellerInput = seller.getInput(0);
+    const patch = {};
+    if (sellerInput.tapInternalKey) patch.tapInternalKey = sellerInput.tapInternalKey;
+    if (sellerInput.tapKeySig) patch.tapKeySig = sellerInput.tapKeySig;
+    if (sellerInput.partialSig) patch.partialSig = sellerInput.partialSig;
+    if (sellerInput.finalScriptWitness) patch.finalScriptWitness = sellerInput.finalScriptWitness;
+    buyer.updateInput(2 + k, patch);
+  }
+  const failures = [];
+  for (let i = 0; i < buyer.inputsLength; i += 1) {
+    try { buyer.finalizeIdx(i); } catch (error) { failures.push(`${i}: ${error.message}`); }
+  }
+  try {
+    return { hex: toHex(buyer.extract()), txid: buyer.id };
+  } catch (error) {
+    throw new Error(`${error.message}; finalize ${failures.join("; ") || "ok"}`);
+  }
+}

@@ -6,7 +6,7 @@ import { bitmapSvg, bitmapLayout, logTxSize } from "./bitmap.js?v=7";
 import { glyphSvg } from "./glyph.js?v=11";
 import { allWallets, availableWallets, clearConnection, connectWallet, disconnectWallet, getAddresses, isMobileDevice, loadConnection, saveConnection, signMessage, signPsbt } from "./wallet.js?v=24";
 import { listingKind, listingKey, loadListings, loadBtcPrice, usdForSats, postJson, listMessage, cancelMessage } from "./market-lib.js?v=5";
-import { buildSellPsbt, buildBuyPsbt, finalizeBuyPsbt, buildSplitPsbt, finalizePsbt, sellPsbtTapInternalKey } from "./sale.js?v=7";
+import { buildSellPsbt, buildBuyPsbt, finalizeBuyPsbt, buildSplitPsbt, finalizePsbt, sellPsbtTapInternalKey, buildBatchBuyPsbt, finalizeBatchBuyPsbt } from "./sale.js?v=8";
 import { SPECIAL_FILTERS, SHAPE_FILTERS, SHAPE_BY_KEY, CANONICAL_SHAPES, shapeOf, shapeMatches, shapeIcon, specialLabel, rings } from "./filters.js?v=1";
 
 // The public site keeps the market Connect disabled until the mainnet flow is
@@ -15,6 +15,7 @@ const PUBLIC_SITE = location.hostname === "sealprotocol.art";
 
 const marketMade = document.querySelector("#market-made");
 const marketStatus = document.querySelector("#market-status");
+const marketBuySelected = document.querySelector("#market-buy-selected");
 
 const walletEl = document.querySelector("#wallet");
 const walletConnect = document.querySelector("#wallet-connect");
@@ -37,6 +38,7 @@ let listings = [];
 let connected = null;
 let copyTimer = 0;
 let btcPrice = 0; // live USD price of one bitcoin, for the $ readout
+const selectedListings = new Set(); // "kind:height" keys selected for a batch buy
 
 // --- Testnet mode: on a testnet the market is client-side (localStorage),
 // because market.py and seals.json are mainnet-only. For testing only. ---
@@ -255,12 +257,26 @@ function activeListings() {
   return listings.filter((entry) => entry && entry.status !== "sold" && entry.status !== "cancelled");
 }
 
+function updateBatchButton() {
+  for (const key of [...selectedListings]) {
+    const [kind, height] = key.split(":");
+    const listing = listingFor(kind, Number(height));
+    if (!listing || !listing.psbt) selectedListings.delete(key);
+  }
+  if (!marketBuySelected) return;
+  const count = selectedListings.size;
+  marketBuySelected.hidden = count === 0;
+  marketBuySelected.textContent = count === 1 ? "Buy selected (1)" : `Buy selected (${count})`;
+}
+
 function renderSale() {
   marketMade.className = marketView === "list" ? "gallery list" : "gallery";
   const rows = filteredListings()
     .map((listing) => {
+      const key = `${listingKind(listing)}:${listing.height}`;
       const buy = listing.psbt
-        ? `<button type="button" class="list-link listed" data-buy="${listingKind(listing)}:${listing.height}" title="Buy on .seal market">Buy · ${btcLabel(listing.price)}</button>`
+        ? `<label class="buy-select"><input type="checkbox" data-select="${key}"${selectedListings.has(key) ? " checked" : ""}> <span>Select</span></label>
+           <button type="button" class="list-link listed" data-buy="${key}" title="Buy on .seal market">Buy · ${btcLabel(listing.price)}</button>`
         : "";
       const extra = `
         <b class="price">${sats(listing.price)}</b>
@@ -284,6 +300,7 @@ function renderSale() {
   marketStatus.className = "result";
   marketStatus.textContent = `${rows.length} ${marketKind === "bitmap" ? "bitmap" : "seal"}${rows.length === 1 ? "" : "s"} for sale.`;
   marketMade.innerHTML = rows.join("");
+  updateBatchButton();
 }
 
 // --- Filter: one dropdown, the same pattern as the Inscribed list ---
@@ -1446,6 +1463,7 @@ const buyDialog = document.querySelector("#buy-dialog");
 const buyDialogBody = document.querySelector("#buy-dialog-body");
 let buyDialogKind = "seal";
 let buyDialogHeight = null;
+let buyDialogBatch = null;
 
 async function marketFeeRate() {
   try {
@@ -1459,6 +1477,7 @@ async function marketFeeRate() {
 function openBuyDialog(kind, height) {
   const listing = listingFor(kind, height);
   if (!listing || !listing.psbt) return;
+  buyDialogBatch = null;
   buyDialogKind = kind;
   buyDialogHeight = Number(height);
   const seal = kind === "seal" ? sealByHeight(height) : null;
@@ -1485,6 +1504,37 @@ function openBuyDialog(kind, height) {
   document.querySelector("#buy-dialog-close").focus();
 }
 
+async function prepareBuyerCoins({ buyerAddress, buyerPubkey, network, feeRate, setStatus }) {
+  const mod = await import("./inscribe.js?v=12");
+  const signet = network === "signet";
+  // Signet has no public indexer for inscribed outpoints: the wallet must be
+  // clean. On testnet3/mainnet, exclude the UTXOs that carry inscriptions.
+  const dirty = signet ? new Set() : await inscribedOutpoints(buyerAddress);
+  const readClean = async () => {
+    const list = await mod.fetchUtxos(buyerAddress, network, { includeUnconfirmed: true });
+    return list.filter((utxo) => !dirty.has(`${utxo.txid}:${utxo.vout}`));
+  };
+  let clean = await readClean();
+  if (clean.length < 3) {
+    const funding = [...clean].sort((a, b) => b.value - a.value)[0];
+    if (!funding) throw new Error("No coins in the payment address.");
+    setStatus("result", "Preparing coins (split)…");
+    const splitPsbt = await buildSplitPsbt({ utxo: funding, address: buyerAddress, pubkey: buyerPubkey, count: 2, feeRate, network });
+    const splitSigned = await signPsbt(connected.id, splitPsbt, { address: buyerAddress, indices: [0], network });
+    const split = await finalizePsbt({ signedPsbt: toBase64Psbt(splitSigned), network });
+    setStatus("result", "Broadcasting the split…");
+    await mod.broadcast(split.hex, network);
+    setStatus("result", "Waiting for the split…");
+    for (let attempt = 0; attempt < 20 && clean.length < 3; attempt += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 3000));
+      clean = await readClean();
+    }
+    if (clean.length < 3) throw new Error("The split transaction is not visible yet; wait a moment and retry the buy.");
+  }
+  const sorted = [...clean].sort((a, b) => a.value - b.value);
+  return { mod, dummyUtxos: sorted.slice(0, 2), paymentUtxos: sorted.slice(2) };
+}
+
 async function doBuy(kind, height, button) {
   const listing = listingFor(kind, height);
   if (!listing || !listing.psbt) return;
@@ -1505,35 +1555,8 @@ async function doBuy(kind, height, button) {
     if (!signet && `${satpoint.txid}:${satpoint.vout}:${satpoint.offset}` !== listing.satpoint) {
       throw new Error("The listing is stale: the inscription moved. Ask the seller to relist.");
     }
-    const mod = await import("./inscribe.js?v=12");
     const feeRate = await marketFeeRate();
-    // Signet has no public indexer for inscribed outpoints: the wallet must be
-    // clean. On testnet3/mainnet, exclude the UTXOs that carry inscriptions.
-    const dirty = signet ? new Set() : await inscribedOutpoints(buyerAddress);
-    const readClean = async () => {
-      const list = await mod.fetchUtxos(buyerAddress, network, { includeUnconfirmed: true });
-      return list.filter((utxo) => !dirty.has(`${utxo.txid}:${utxo.vout}`));
-    };
-    let clean = await readClean();
-    if (clean.length < 3) {
-      const funding = [...clean].sort((a, b) => b.value - a.value)[0];
-      if (!funding) throw new Error("No coins in the payment address.");
-      setStatus("result", "Preparing coins (split)…");
-      const splitPsbt = await buildSplitPsbt({ utxo: funding, address: buyerAddress, pubkey: buyerPubkey, count: 2, feeRate, network });
-      const splitSigned = await signPsbt(connected.id, splitPsbt, { address: buyerAddress, indices: [0], network });
-      const split = await finalizePsbt({ signedPsbt: toBase64Psbt(splitSigned), network });
-      setStatus("result", "Broadcasting the split…");
-      await mod.broadcast(split.hex, network);
-      setStatus("result", "Waiting for the split…");
-      for (let attempt = 0; attempt < 20 && clean.length < 3; attempt += 1) {
-        await new Promise((resolve) => setTimeout(resolve, 3000));
-        clean = await readClean();
-      }
-      if (clean.length < 3) throw new Error("The split transaction is not visible yet; wait a moment and retry the buy.");
-    }
-    const sorted = [...clean].sort((a, b) => a.value - b.value);
-    const dummyUtxos = sorted.slice(0, 2);
-    const paymentUtxos = sorted.slice(2);
+    const { mod, dummyUtxos, paymentUtxos } = await prepareBuyerCoins({ buyerAddress, buyerPubkey, network, feeRate, setStatus });
     setStatus("result", "Building the purchase…");
     const sellerTapInternalKey = await sellPsbtTapInternalKey(listing.psbt);
     const buyPsbt = await buildBuyPsbt({
@@ -1567,14 +1590,112 @@ async function doBuy(kind, height, button) {
   }
 }
 
+function openBatchBuyDialog(listings) {
+  buyDialogBatch = listings;
+  buyDialogKind = "batch";
+  buyDialogHeight = null;
+  const total = listings.reduce((sum, listing) => sum + Number(listing.price), 0);
+  const rows = listings.map((listing) => `
+    <li>${listing.height}.${listingKind(listing)} · ${btcLabel(listing.price)} · seller ${escapeText(shortAddress(sellerOf(listing)))}</li>
+  `).join("");
+  buyDialogBody.innerHTML = `
+    <div class="seal-dialog-top">
+      <div>
+        <h3 id="buy-dialog-title">Buy ${listings.length} inscription${listings.length === 1 ? "" : "s"}</h3>
+        <p class="facts">Total ${btcLabel(total)}</p>
+      </div>
+    </div>
+    <ul class="facts">${rows}</ul>
+    <p class="facts">One transaction pays every seller and sends all inscriptions to your ordinals address. Each seller's signature is already in the listing; your wallet signs the rest.</p>
+    <p class="result" id="buy-status" role="status"></p>
+    <div class="inscribe-actions">
+      <button type="button" class="inscribe inscribe-primary" id="buy-confirm">Buy ${listings.length} for ${btcLabel(total)}</button>
+      <button type="button" class="chip" id="buy-cancel">Cancel</button>
+    </div>
+  `;
+  if (!buyDialog.open) buyDialog.showModal();
+  document.querySelector("#buy-dialog-close").focus();
+}
+
+async function doBatchBuy(button) {
+  const listings = buyDialogBatch;
+  if (!listings || !listings.length) return;
+  const status = buyDialogBody.querySelector("#buy-status");
+  const setStatus = (cls, text) => { if (status) { status.className = cls; status.textContent = text; } };
+  if (!connected) { setStatus("result bad", "Connect a wallet first."); return; }
+  button.disabled = true;
+  const label = button.textContent;
+  button.textContent = "Preparing…";
+  try {
+    const addrs = await getAddresses(connected.id);
+    const buyerAddress = addrs.payment.address;
+    const buyerPubkey = addrs.payment.pubkey || "";
+    const buyerTokenReceiveAddress = addrs.ordinals.address;
+    const network = networkOf(buyerAddress);
+    const signet = network === "signet";
+    const items = [];
+    for (const listing of listings) {
+      const satpoint = signet ? parseSatpoint(listing.satpoint, listing.value) : await fetchSatpoint(listing.id);
+      if (!signet && `${satpoint.txid}:${satpoint.vout}:${satpoint.offset}` !== listing.satpoint) {
+        throw new Error(`The listing ${listing.height}.${listingKind(listing)} is stale: the inscription moved. Ask the seller to relist.`);
+      }
+      items.push({
+        sellPsbt: listing.psbt,
+        satpoint: `${satpoint.txid}:${satpoint.vout}:${satpoint.offset}`,
+        price: Number(listing.price),
+      });
+    }
+    const feeRate = await marketFeeRate();
+    const { mod, dummyUtxos, paymentUtxos } = await prepareBuyerCoins({ buyerAddress, buyerPubkey, network, feeRate, setStatus });
+    setStatus("result", "Building the purchase…");
+    const batchPsbt = await buildBatchBuyPsbt({
+      listings: items,
+      buyerAddress,
+      buyerPubkey,
+      buyerTokenReceiveAddress,
+      dummyUtxos,
+      paymentUtxos,
+      feeRate,
+      network,
+    });
+    setStatus("result", "Sign in your wallet…");
+    const n = items.length;
+    const indices = [0, 1, ...Array.from({ length: paymentUtxos.length }, (_, i) => n + 2 + i)];
+    const signed = await signPsbt(connected.id, batchPsbt, { address: buyerAddress, indices, network });
+    setStatus("result", "Finalizing…");
+    const { hex, txid } = await finalizeBatchBuyPsbt({
+      signedBuyPsbt: toBase64Psbt(signed),
+      sellPsbts: items.map((item) => item.sellPsbt),
+      network,
+    });
+    setStatus("result", "Broadcasting…");
+    await mod.broadcast(hex, network);
+    if (isTestnetMode()) {
+      for (const listing of listings) await postListing("/api/cancel", { kind: listingKind(listing), height: listing.height });
+    }
+    setStatus("result", `Bought ${n} inscription${n === 1 ? "" : "s"}. Tx ${txid}`);
+    button.textContent = "Bought";
+    selectedListings.clear();
+    updateBatchButton();
+    await reloadListings();
+  } catch (error) {
+    setStatus("result bad", `Could not buy: ${error.message}`);
+    button.disabled = false;
+    button.textContent = label;
+  }
+}
+
 buyDialog.addEventListener("click", (event) => {
   if (event.target === buyDialog) buyDialog.close();
 });
+buyDialog.addEventListener("close", () => { buyDialogBatch = null; });
 document.querySelector("#buy-dialog-close").addEventListener("click", () => buyDialog.close());
 buyDialogBody.addEventListener("click", (event) => {
   if (event.target.closest("#buy-cancel")) { buyDialog.close(); return; }
   const confirm = event.target.closest("#buy-confirm");
-  if (confirm) doBuy(buyDialogKind, buyDialogHeight, confirm);
+  if (!confirm) return;
+  if (buyDialogBatch) doBatchBuy(confirm);
+  else doBuy(buyDialogKind, buyDialogHeight, confirm);
 });
 
 // --- List dialog: list a seal or a bitmap for sale (same as the home page) ---
@@ -2014,6 +2135,25 @@ marketMade.addEventListener("click", (event) => {
   if (!buyButton) return;
   const [kind, h] = buyButton.dataset.buy.split(":");
   openBuyDialog(kind, Number(h));
+});
+
+marketMade.addEventListener("change", (event) => {
+  const box = event.target.closest("[data-select]");
+  if (!box) return;
+  if (box.checked) selectedListings.add(box.dataset.select);
+  else selectedListings.delete(box.dataset.select);
+  updateBatchButton();
+});
+
+marketBuySelected?.addEventListener("click", () => {
+  const items = [...selectedListings]
+    .map((key) => {
+      const [kind, height] = key.split(":");
+      return listingFor(kind, Number(height));
+    })
+    .filter((listing) => listing && listing.psbt);
+  if (!items.length) return;
+  openBatchBuyDialog(items);
 });
 
 yourWallet.addEventListener("click", (event) => {
