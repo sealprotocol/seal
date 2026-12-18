@@ -79,6 +79,7 @@ paid by whoever sends the transaction. The optional support donation (minimum
 ### Connect
 
 - Supported wallets: UniSat, Xverse, OKX, and TAP Wallet. TAP is desktop-only.
+  On mobile, UniSat, Xverse, and OKX are supported.
 - The site asks for addresses and public key, a BIP-322 message signature for
   listing or cancelling, and a PSBT signature for inscribing or buying. It never
   asks for a seed phrase or a private key.

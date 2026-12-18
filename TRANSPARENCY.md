@@ -33,7 +33,7 @@ a protocol fee. `SEAL_FEE_PER_SEAL` is `0` in `js/app.js`; the support address i
 ## Wallet connect
 
 - Supported wallets: UniSat, Xverse, OKX, and TAP Wallet. TAP is desktop-only;
-  on mobile use UniSat or OKX.
+  on mobile use UniSat, Xverse, or OKX.
 - On mobile, the site detects the host wallet of the in-app browser and connects
   it directly (OKX also injects a UniSat-compatible provider, so the host wallet
   is preferred).

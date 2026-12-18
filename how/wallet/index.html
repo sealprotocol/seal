@@ -69,7 +69,7 @@
       <p>The site builds a commit transaction and a reveal transaction. The wallet signs the commit; the reveal is signed by a temporary key generated in the browser. Both raw transactions are saved before either is broadcast, commit first and reveal second. If the payment address has only pending coins, the site can spend the pending change and raise the commit fee (CPFP) after asking the user.</p>
 
       <h2>Wallet support</h2>
-      <p>Supported wallets: UniSat, Xverse, OKX, and TAP Wallet. TAP is desktop-only; on mobile use UniSat or OKX. In a mobile wallet's in-app browser, the site connects the host wallet directly. Disconnect asks the wallet to drop the site connection, and Connect disconnects first so the wallet returns its currently active account.</p>
+      <p>Supported wallets: UniSat, Xverse, OKX, and TAP Wallet. TAP is desktop-only; on mobile use UniSat, Xverse, or OKX. In a mobile wallet's in-app browser, the site connects the host wallet directly. Disconnect asks the wallet to drop the site connection, and Connect disconnects first so the wallet returns its currently active account.</p>
 
       <h2>What the server checks</h2>
       <p>Before publishing a listing, the server verifies the BIP-322 signature, the sale PSBT (one input, one output, the satpoint, the seller address, price plus postage, SIGHASH_SINGLE|ANYONECANPAY, a signature), and that the inscription is still at the satpoint, held by the seller, and alone in its UTXO. A listing is marked sold when the inscription moves. A cancel must be signed by the seller.</p>
