@@ -88,7 +88,7 @@ function inputFor(btc, net, utxo, address, pubkey) {
 export async function buildSellPsbt({ inscription, sellerAddress, sellerPubkey, price, network = "mainnet" }) {
   const { btc } = await engine();
   const net = netOf(btc, network);
-  const psbt = new btc.Psbt({ network: net });
+  const psbt = new btc.Transaction();
   const dec = btc.Address(net).decode(sellerAddress);
   const script = btc.OutScript.encode(dec);
   const value = BigInt(inscription.value);
@@ -96,7 +96,7 @@ export async function buildSellPsbt({ inscription, sellerAddress, sellerPubkey, 
     txid: inscription.txid,
     index: Number(inscription.vout),
     witnessUtxo: { script, amount: value },
-    sighashType: btc.SigHash.SINGLE | btc.SigHash.ANYONECANPAY,
+    sighashType: btc.SigHash.SINGLE_ANYONECANPAY,
   };
   if (dec.type === "tr" && sellerPubkey) input.tapInternalKey = xonly(sellerPubkey);
   psbt.addInput(input);
@@ -112,6 +112,7 @@ export async function buildSellPsbt({ inscription, sellerAddress, sellerPubkey, 
 export async function buildBuyPsbt({
   inscription,
   sellerAddress,
+  sellerTapInternalKey,
   price,
   buyerAddress,
   buyerPubkey,
@@ -123,7 +124,7 @@ export async function buildBuyPsbt({
 }) {
   const { btc } = await engine();
   const net = netOf(btc, network);
-  const psbt = new btc.Psbt({ network: net });
+  const psbt = new btc.Transaction();
   const value = BigInt(inscription.value);
   const offset = BigInt(inscription.offset || 0);
   const d1 = BigInt(dummyUtxos[0].value);
@@ -135,11 +136,16 @@ export async function buildBuyPsbt({
   psbt.addInput(inputFor(btc, net, dummyUtxos[1], buyerAddress, buyerPubkey));
   const sellerDec = btc.Address(net).decode(sellerAddress);
   const sellerScript = btc.OutScript.encode(sellerDec);
-  psbt.addInput({
+  const sellerInput = {
     txid: inscription.txid,
     index: Number(inscription.vout),
     witnessUtxo: { script: sellerScript, amount: value },
-  });
+  };
+  // TAP Wallet needs the seller's taproot internal key on this input to
+  // extract its address for the confirmation screen; without it the mobile
+  // dialog stays loading ("Unknown output type").
+  if (sellerTapInternalKey) sellerInput.tapInternalKey = sellerTapInternalKey;
+  psbt.addInput(sellerInput);
   let totalIn = d1 + d2 + value;
   for (const utxo of paymentUtxos) {
     psbt.addInput(inputFor(btc, net, utxo, buyerAddress, buyerPubkey));
@@ -155,8 +161,8 @@ export async function buildBuyPsbt({
   psbt.addOutputAddress(buyerAddress, DUMMY_VALUE, net);
 
   // Conservative fee estimate (P2WPKH-sized inputs, one change output).
-  const nIn = psbt.inputs.length;
-  const nOut = psbt.outputs.length + 1;
+  const nIn = psbt.inputsLength;
+  const nOut = psbt.outputsLength + 1;
   const vsize = 10 + nIn * 68 + nOut * 34 + 10;
   const fee = BigInt(Math.ceil(vsize * Math.max(1, Number(feeRate) || 1)));
   const totalOut = d1 + d2 + offset + value + value + priceB + DUMMY_VALUE + DUMMY_VALUE;
@@ -167,6 +173,46 @@ export async function buildBuyPsbt({
   return b64encode(psbt.toPSBT(0));
 }
 
+// A split transaction: spend one wallet UTXO and create `count` small outputs
+// (the dummies the 2-dummy buy needs) plus change, all back to the same
+// address. Used by the buy flow when the payment address has too few UTXOs.
+export async function buildSplitPsbt({ utxo, address, pubkey, count = 2, feeRate, network = "mainnet" }) {
+  const { btc } = await engine();
+  const net = netOf(btc, network);
+  const psbt = new btc.Transaction();
+  psbt.addInput(inputFor(btc, net, utxo, address, pubkey));
+  const each = DUMMY_VALUE;
+  const nOut = count + 1;
+  const vsize = 11 + 68 + nOut * 34 + 10;
+  const fee = BigInt(Math.ceil(vsize * Math.max(1, Number(feeRate) || 1)));
+  const change = BigInt(utxo.value) - each * BigInt(count) - fee;
+  if (change < 0n) throw new Error("Not enough funds to split the coins.");
+  for (let i = 0; i < count; i += 1) psbt.addOutputAddress(address, each, net);
+  if (change >= DUST) psbt.addOutputAddress(address, change, net);
+  return b64encode(psbt.toPSBT(0));
+}
+
+// Finalize a simple, single-owner PSBT (the split) and return the raw tx.
+export async function finalizePsbt({ signedPsbt, network = "mainnet" }) {
+  const { btc } = await engine();
+  const tx = btc.Transaction.fromPSBT(b64decode(signedPsbt));
+  for (let i = 0; i < tx.inputsLength; i += 1) tx.finalizeIdx(i);
+  return { hex: toHex(tx.extract()), txid: tx.id };
+}
+
+// The seller's taproot internal key, read from the listing's signed sell PSBT.
+// Used to fill the seller input in the buy PSBT so TAP Wallet can decode it.
+export async function sellPsbtTapInternalKey(sellPsbt) {
+  const { btc } = await engine();
+  try {
+    const seller = btc.Transaction.fromPSBT(b64decode(sellPsbt));
+    const key = seller.getInput(0).tapInternalKey;
+    return key ? Uint8Array.from(key) : null;
+  } catch {
+    return null;
+  }
+}
+
 // Merge the seller's signature into the buyer's signed PSBT, finalize and
 // return the raw transaction. The seller's signature commits to the inscription
 // input and the payment output; both are identical in the buyer's transaction,
@@ -174,18 +220,28 @@ export async function buildBuyPsbt({
 export async function finalizeBuyPsbt({ signedBuyPsbt, sellPsbt, network = "mainnet" }) {
   const { btc } = await engine();
   const net = netOf(btc, network);
-  const buyer = btc.Psbt.fromPSBT(b64decode(signedBuyPsbt), { network: net });
-  const seller = btc.Psbt.fromPSBT(b64decode(sellPsbt), { network: net });
-  const sellerInput = seller.data.inputs[0];
+  const buyer = btc.Transaction.fromPSBT(b64decode(signedBuyPsbt));
+  const seller = btc.Transaction.fromPSBT(b64decode(sellPsbt));
+  const sellerInput = seller.getInput(0);
   const patch = {};
   if (sellerInput.tapInternalKey) patch.tapInternalKey = sellerInput.tapInternalKey;
   if (sellerInput.tapKeySig) patch.tapKeySig = sellerInput.tapKeySig;
   if (sellerInput.partialSig) patch.partialSig = sellerInput.partialSig;
   if (sellerInput.finalScriptWitness) patch.finalScriptWitness = sellerInput.finalScriptWitness;
   buyer.updateInput(SELLER_INDEX, patch);
-  for (let i = 0; i < buyer.inputs.length; i += 1) {
-    try { buyer.finalizeIdx(i); } catch { /* already final or not ours */ }
+  const failures = [];
+  for (let i = 0; i < buyer.inputsLength; i += 1) {
+    try { buyer.finalizeIdx(i); } catch (error) { failures.push(`${i}: ${error.message}`); }
   }
-  const tx = buyer.extractTransaction();
-  return { hex: toHex(tx.extract()), txid: tx.id };
+  try {
+    return { hex: toHex(buyer.extract()), txid: buyer.id };
+  } catch (error) {
+    const fields = [];
+    for (let i = 0; i < buyer.inputsLength; i += 1) {
+      const input = buyer.getInput(i);
+      const keys = ["tapKeySig", "partialSig", "finalScriptWitness", "tapInternalKey", "sighashType", "witnessUtxo"].filter((k) => input[k] !== undefined);
+      fields.push(`${i}[${keys.join(",")}]`);
+    }
+    throw new Error(`${error.message}; inputs ${fields.join(" ")}; finalize ${failures.join("; ") || "ok"}`);
+  }
 }

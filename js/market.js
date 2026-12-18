@@ -4,10 +4,14 @@
 
 import { bitmapSvg, bitmapLayout, logTxSize } from "./bitmap.js?v=7";
 import { glyphSvg } from "./glyph.js?v=11";
-import { allWallets, availableWallets, clearConnection, connectWallet, getAddresses, isMobileDevice, loadConnection, saveConnection, signMessage, signPsbt } from "./wallet.js?v=20";
+import { allWallets, availableWallets, clearConnection, connectWallet, getAddresses, isMobileDevice, loadConnection, saveConnection, signMessage, signPsbt } from "./wallet.js?v=22";
 import { listingKind, listingKey, loadListings, loadBtcPrice, usdForSats, postJson, listMessage, cancelMessage } from "./market-lib.js?v=5";
-import { buildSellPsbt, buildBuyPsbt, finalizeBuyPsbt } from "./sale.js?v=2";
+import { buildSellPsbt, buildBuyPsbt, finalizeBuyPsbt, buildSplitPsbt, finalizePsbt, sellPsbtTapInternalKey } from "./sale.js?v=7";
 import { SPECIAL_FILTERS, SHAPE_FILTERS, SHAPE_BY_KEY, CANONICAL_SHAPES, shapeOf, shapeMatches, shapeIcon, specialLabel, rings } from "./filters.js?v=1";
+
+// The public site keeps the market Connect disabled until the mainnet flow is
+// validated; dev and localhost work normally.
+const PUBLIC_SITE = location.hostname === "sealprotocol.art";
 
 const marketMade = document.querySelector("#market-made");
 const marketStatus = document.querySelector("#market-status");
@@ -36,10 +40,25 @@ let btcPrice = 0; // live USD price of one bitcoin, for the $ readout
 
 // --- Testnet mode: on a testnet the market is client-side (localStorage),
 // because market.py and seals.json are mainnet-only. For testing only. ---
-function isTestnetMode() {
+function netParam() {
+  const host = location.hostname;
+  const testable = host === "dev.sealprotocol.art" || host === "localhost" || host === "127.0.0.1";
+  if (!testable) return "";
   const net = new URLSearchParams(location.search).get("net");
-  if (net === "testnet3" || net === "testnet4" || net === "signet") return true;
+  if (["testnet3", "testnet4", "signet"].includes(net)) {
+    try { sessionStorage.setItem("seal.net", net); } catch {}
+    return net;
+  }
+  try { return sessionStorage.getItem("seal.net") || ""; } catch { return ""; }
+}
+
+function isTestnetMode() {
+  if (netParam()) return true;
   return /^(tb|bcrt)/i.test(connected?.accounts?.[0] || "");
+}
+
+function isSignetMode() {
+  return netParam() === "signet";
 }
 
 const TESTNET_LISTINGS_KEY = "seal.testnet.listings";
@@ -78,7 +97,7 @@ async function postListing(path, payload) {
   const map = loadTestnetListings();
   const key = listingKey(payload.kind, payload.height);
   if (path === "/api/list") {
-    map.set(key, { ...payload, status: "active", createdAt: payload.timestamp });
+    map.set(key, { ...payload, seller: payload.address, status: "active", createdAt: payload.timestamp });
   } else if (path === "/api/cancel") {
     map.delete(key);
   }
@@ -243,7 +262,7 @@ function renderSale() {
       const extra = `
         <b class="price">${sats(listing.price)}</b>
         <small class="usd">${usdForSats(listing.price, btcPrice)}</small>
-        <small class="seller">${escapeText(shortAddress(listing.seller))}</small>
+        <small class="seller">${escapeText(shortAddress(sellerOf(listing)))}</small>
       `;
       if (listingKind(listing) === "bitmap") return bitmapCard(listing, extra);
       const seal = sealByHeight(listing.height);
@@ -751,11 +770,13 @@ function clearWalletNote() {
 }
 
 function paintWallet(scroll = true) {
+  setTestnetListVisible();
   clearWalletNote();
   if (!connected) {
     walletConnect.hidden = false;
-    walletConnect.disabled = false;
-    walletConnect.textContent = "Connect wallet";
+    walletConnect.disabled = PUBLIC_SITE;
+    walletConnect.textContent = PUBLIC_SITE ? "Connect (soon)" : "Connect wallet";
+    walletConnect.classList.toggle("soon", PUBLIC_SITE);
     walletAddress.hidden = true;
     walletAddress.textContent = "";
     walletDisconnect.hidden = true;
@@ -777,10 +798,10 @@ function renderWalletMobile() {
   walletMenu.className = "wallet-menu mobile";
   walletMenu.innerHTML = `
     <button type="button" class="wallet-mobile-close" aria-label="Close">×</button>
-    <p class="wallet-mobile-note">On a phone, wallets are apps, not browser extensions. Copy the link and open it in your wallet's built-in dapp browser to connect.</p>
+    <p class="wallet-mobile-note">On a phone, wallets are apps, not browser extensions. Copy the link and open it in your wallet's built-in dapp browser to connect. TAP is desktop-only; on mobile use UniSat.</p>
     <button type="button" class="chip" id="wallet-copy-link">Copy link</button>
     <div class="wallet-mobile-list">
-      ${allWallets().map((w) => `
+      ${allWallets().filter((w) => w.id !== "tap").map((w) => `
         <div class="wallet-mobile-item">
           <span class="wallet-logo" style="background:${w.color}"><img src="${w.logo}" alt="" loading="lazy" onerror="this.remove()"></span>
           <span class="wallet-mobile-name">${w.name}</span>
@@ -828,6 +849,7 @@ async function doConnect(id) {
 }
 
 walletConnect.addEventListener("click", () => {
+  if (PUBLIC_SITE) return;
   clearWalletNote();
   const wallets = availableWallets();
   if (!wallets.length) {
@@ -919,7 +941,16 @@ function btcLabel(value) {
 // --- Sale helpers: satpoint, network, PSBT normalization ---
 
 function networkOf(address) {
-  return /^(tb|bcrt)/i.test(String(address || "")) ? "testnet3" : "mainnet";
+  return netParam() || (/^(tb|bcrt)/i.test(String(address || "")) ? "testnet3" : "mainnet");
+}
+
+// Parse "txid:vout:offset" (the satpoint stored in a listing) into the shape
+// buildBuyPsbt expects. Signet has no public indexer, so the value is stored
+// in the listing when the seller lists it manually.
+function parseSatpoint(value, sats) {
+  const m = /^([0-9a-f]{64}):(\d+):(\d+)$/i.exec(String(value || ""));
+  if (!m) throw new Error("The listing has no valid satpoint.");
+  return { txid: m[1], vout: Number(m[2]), offset: Number(m[3]), value: Number(sats) || 546 };
 }
 
 function fromHex(hex) {
@@ -943,20 +974,64 @@ function toBase64Psbt(signed) {
   return signed;
 }
 
-// The inscription's current outpoint (txid:vout:offset) and value, through the
-// server-side UniSat proxy (token hidden, same origin).
+// The inscription's current outpoint (txid:vout:offset) and value. Mainnet goes
+// through the server-side UniSat proxy (token hidden, same origin); testnets use
+// the public UniSat testnet indexer, which allows cross-origin reads.
 async function fetchSatpoint(id) {
-  const response = await fetch(`/api/unisat/v1/indexer/inscription/info/${encodeURIComponent(id)}`, { signal: AbortSignal.timeout(20000) });
+  const url = isTestnetMode()
+    ? `https://open-api-testnet.unisat.io/v1/indexer/inscription/info/${encodeURIComponent(id)}`
+    : `/api/unisat/v1/indexer/inscription/info/${encodeURIComponent(id)}`;
+  const response = await fetch(url, { signal: AbortSignal.timeout(20000) });
   if (!response.ok) throw new Error(`satpoint ${response.status}`);
   const data = await response.json();
-  const utxo = data?.data?.utxo;
+  if (data?.code !== 0 || !data?.data) throw new Error("The indexer is busy; wait a few seconds and retry.");
+  const utxo = data.data.utxo;
   if (!utxo || utxo.isSpent) throw new Error("The inscription is spent or not found.");
   const offset = Number(utxo.inscriptions?.[0]?.offset || 0);
   return { txid: utxo.txid, vout: Number(utxo.vout), offset, value: Number(utxo.satoshi), address: utxo.address };
 }
 
+// The inscription's text, used by the testnet list form to learn the height and
+// the kind from the text itself. Testnet only: the mainnet proxy does not expose
+// the content path.
+async function fetchInscriptionText(id) {
+  const response = await fetch(`https://open-api-testnet.unisat.io/v1/indexer/inscription/content/${encodeURIComponent(id)}`, { signal: AbortSignal.timeout(20000) });
+  if (!response.ok) throw new Error(`content ${response.status}`);
+  const text = (await response.text()).trim();
+  if (!text) throw new Error("The inscription content was not found.");
+  if (text.startsWith("{")) {
+    let message = "The inscription content was not found.";
+    try { message = JSON.parse(text)?.msg || message; } catch {}
+    throw new Error(message);
+  }
+  return text;
+}
+
+// Outpoints that carry inscriptions: spending them would move the inscriptions,
+// so they are never used as dummies or payment inputs.
+async function inscribedOutpoints(address) {
+  const url = isTestnetMode()
+    ? `https://open-api-testnet.unisat.io/v1/indexer/address/${encodeURIComponent(address)}/inscription-utxo-data?cursor=0&size=100`
+    : `/api/unisat/v1/indexer/address/${encodeURIComponent(address)}/inscription-utxo-data?cursor=0&size=100`;
+  const response = await fetch(url, { signal: AbortSignal.timeout(20000) });
+  if (!response.ok) throw new Error(`inscribed utxos ${response.status}`);
+  const data = await response.json();
+  if (data?.code !== 0 || !data?.data) throw new Error("The indexer is busy; wait a few seconds and retry.");
+  const set = new Set();
+  for (const utxo of data.data.utxo || []) {
+    if (utxo?.txid && utxo?.vout !== undefined) set.add(`${utxo.txid}:${utxo.vout}`);
+  }
+  return set;
+}
+
 function listingFor(kind, height) {
   return activeListings().find((entry) => listingKind(entry) === kind && Number(entry.height) === Number(height)) || null;
+}
+
+// Mainnet listings store the seller as `seller` (market.py); testnet listings
+// (localStorage) store it as `address`. Accept both.
+function sellerOf(listing) {
+  return listing?.seller || listing?.address || "";
 }
 
 function openWalletDrawer() {
@@ -1056,7 +1131,7 @@ function bitmapActionHtml(height, addresses) {
       : listButton;
   }
   const candidates = [];
-  if (bitmapListing) candidates.push({ market: ".seal market", price: Number(bitmapListing.price), href: "/market.html", mine: isMine(bitmapListing.seller) });
+  if (bitmapListing) candidates.push({ market: ".seal market", price: Number(bitmapListing.price), href: "/market.html", mine: isMine(sellerOf(bitmapListing)) });
   if (markets?.okx?.listed && markets.okx.price) candidates.push({ market: "OKX", price: markets.okx.price, href: `https://web3.okx.com/nft/asset/btc/${encodeURIComponent(markets.okx.id)}`, mine: isMine(markets.okx.seller) });
   if (markets?.satflow?.listed && markets.satflow.price) candidates.push({ market: "Satflow", price: markets.satflow.price, href: `https://www.satflow.com/ordinal/${encodeURIComponent(markets.satflow.id)}`, mine: false });
   if (markets?.unisat?.listed && markets.unisat.price) candidates.push({ market: "UniSat", price: markets.unisat.price, href: `https://unisat.io/inscription/${encodeURIComponent(markets.unisat.id)}`, mine: isMine(markets.unisat.seller) });
@@ -1089,7 +1164,7 @@ function sealActionHtml(height, addresses) {
     return `<button type="button" class="${cls}" data-list-seal="${height}">${label}</button>`;
   }
   if (sealListing) {
-    if (addresses.has(sealListing.seller)) return `<a class="list-link" href="/market.html" title="Your listing">Listed by you</a>`;
+    if (addresses.has(sellerOf(sealListing))) return `<a class="list-link" href="/market.html" title="Your listing">Listed by you</a>`;
     if (sealListing.psbt) return `<button type="button" class="list-link listed" data-buy="seal:${height}" title="Buy on .seal market">Buy · ${btcLabel(sealListing.price)}</button>`;
     return `<span class="wb-label">Not for sale</span>`;
   }
@@ -1390,7 +1465,7 @@ function openBuyDialog(kind, height) {
       <div>
         <h3 id="buy-dialog-title">${height}.${kind}</h3>
         <p class="facts">Price ${btcLabel(listing.price)}</p>
-        <p class="mono muted">Seller ${escapeText(shortAddress(listing.seller))}</p>
+        <p class="mono muted">Seller ${escapeText(shortAddress(sellerOf(listing)))}</p>
       </div>
     </div>
     <p class="facts">The buyer pays the price and receives the same inscription, in one transaction. The seller's signature is already in the listing; your wallet signs the rest.</p>
@@ -1419,21 +1494,46 @@ async function doBuy(kind, height, button) {
     const buyerPubkey = addrs.payment.pubkey || "";
     const buyerTokenReceiveAddress = addrs.ordinals.address;
     const network = networkOf(buyerAddress);
-    const satpoint = await fetchSatpoint(listing.id);
-    if (`${satpoint.txid}:${satpoint.vout}:${satpoint.offset}` !== listing.satpoint) {
+    const signet = network === "signet";
+    const satpoint = signet ? parseSatpoint(listing.satpoint, listing.value) : await fetchSatpoint(listing.id);
+    if (!signet && `${satpoint.txid}:${satpoint.vout}:${satpoint.offset}` !== listing.satpoint) {
       throw new Error("The listing is stale: the inscription moved. Ask the seller to relist.");
     }
     const mod = await import("./inscribe.js?v=12");
-    const utxos = await mod.fetchUtxos(buyerAddress, network);
-    if (utxos.length < 3) throw new Error("Not enough coins in the payment address.");
-    const sorted = [...utxos].sort((a, b) => a.value - b.value);
+    const feeRate = await marketFeeRate();
+    // Signet has no public indexer for inscribed outpoints: the wallet must be
+    // clean. On testnet3/mainnet, exclude the UTXOs that carry inscriptions.
+    const dirty = signet ? new Set() : await inscribedOutpoints(buyerAddress);
+    const readClean = async () => {
+      const list = await mod.fetchUtxos(buyerAddress, network, { includeUnconfirmed: true });
+      return list.filter((utxo) => !dirty.has(`${utxo.txid}:${utxo.vout}`));
+    };
+    let clean = await readClean();
+    if (clean.length < 3) {
+      const funding = [...clean].sort((a, b) => b.value - a.value)[0];
+      if (!funding) throw new Error("No coins in the payment address.");
+      setStatus("result", "Preparing coins (split)…");
+      const splitPsbt = await buildSplitPsbt({ utxo: funding, address: buyerAddress, pubkey: buyerPubkey, count: 2, feeRate, network });
+      const splitSigned = await signPsbt(connected.id, splitPsbt, { address: buyerAddress, indices: [0], network });
+      const split = await finalizePsbt({ signedPsbt: toBase64Psbt(splitSigned), network });
+      setStatus("result", "Broadcasting the split…");
+      await mod.broadcast(split.hex, network);
+      setStatus("result", "Waiting for the split…");
+      for (let attempt = 0; attempt < 20 && clean.length < 3; attempt += 1) {
+        await new Promise((resolve) => setTimeout(resolve, 3000));
+        clean = await readClean();
+      }
+      if (clean.length < 3) throw new Error("The split transaction is not visible yet; wait a moment and retry the buy.");
+    }
+    const sorted = [...clean].sort((a, b) => a.value - b.value);
     const dummyUtxos = sorted.slice(0, 2);
     const paymentUtxos = sorted.slice(2);
     setStatus("result", "Building the purchase…");
-    const feeRate = await marketFeeRate();
+    const sellerTapInternalKey = await sellPsbtTapInternalKey(listing.psbt);
     const buyPsbt = await buildBuyPsbt({
       inscription: satpoint,
-      sellerAddress: listing.seller,
+      sellerAddress: sellerOf(listing),
+      sellerTapInternalKey,
       price: Number(listing.price),
       buyerAddress,
       buyerPubkey,
@@ -1444,12 +1544,13 @@ async function doBuy(kind, height, button) {
       network,
     });
     setStatus("result", "Sign in your wallet…");
-    const indices = Array.from({ length: 2 + paymentUtxos.length }, (_, i) => i).filter((i) => i !== 2);
+    const indices = Array.from({ length: 3 + paymentUtxos.length }, (_, i) => i).filter((i) => i !== 2);
     const signed = await signPsbt(connected.id, buyPsbt, { address: buyerAddress, indices, network });
     setStatus("result", "Finalizing…");
     const { hex, txid } = await finalizeBuyPsbt({ signedBuyPsbt: toBase64Psbt(signed), sellPsbt: listing.psbt, network });
     setStatus("result", "Broadcasting…");
     await mod.broadcast(hex, network);
+    if (isTestnetMode()) await postListing("/api/cancel", { kind, height });
     setStatus("result", `Bought ${height}.${kind}. Tx ${txid}`);
     button.textContent = "Bought";
     await reloadListings();
@@ -1594,6 +1695,36 @@ function setListIdle() {
   updateListUsd();
 }
 
+// Build, sign and store a sale for one inscription. Shared by the list dialog
+// and the testnet "list by inscription id" form.
+async function listInscription({ kind, height, inscriptionId, price, address: fallbackAddress, onBusy, satpoint: givenSatpoint = null }) {
+  const timestamp = Math.floor(Date.now() / 1000);
+  const addrs = await getAddresses(connected.id);
+  // The inscription lives on the ordinals (Taproot) address, which on Xverse is
+  // not the first account. Use it for the signed message and the sale.
+  const address = addrs?.ordinals?.address || fallbackAddress || connected.accounts[0] || "";
+  if (!address) throw new Error("The wallet returned no ordinals address.");
+  onBusy?.("Signing…");
+  // On a testnet the listing is client-side (localStorage) and the message
+  // signature is not verified; skip one wallet approval and go straight to
+  // the sale PSBT.
+  const signature = isTestnetMode() ? "" : await signMessage(connected.id, address, listMessage(kind, height, price, timestamp));
+  onBusy?.("Building the sale…");
+  const satpoint = givenSatpoint || await fetchSatpoint(inscriptionId);
+  if (!givenSatpoint && satpoint.address && satpoint.address !== address) throw new Error("The inscription is not held at this address.");
+  const sellerPubkey = addrs?.ordinals?.pubkey || "";
+  const network = networkOf(address);
+  const sellPsbt = await buildSellPsbt({ inscription: satpoint, sellerAddress: address, sellerPubkey, price, network });
+  onBusy?.("Signing the sale…");
+  const signed = await signPsbt(connected.id, sellPsbt, { address, indices: [0], sighashTypes: [0x83], network });
+  onBusy?.("Saving…");
+  const payload = { kind, height, price, address, seller: address, timestamp, signature, psbt: toBase64Psbt(signed), satpoint: `${satpoint.txid}:${satpoint.vout}:${satpoint.offset}`, id: inscriptionId };
+  if (satpoint.value) payload.value = Number(satpoint.value);
+  await postListing("/api/list", payload);
+  await reloadListings();
+  return payload;
+}
+
 listDialogBody.addEventListener("input", (event) => {
   if (event.target.id !== "list-price") return;
   updateListUsd();
@@ -1627,29 +1758,14 @@ listDialogBody.addEventListener("submit", async (event) => {
   const height = listDialogHeight;
   const kind = listDialogKind;
   const address = connected.accounts[0] || "";
-  const timestamp = Math.floor(Date.now() / 1000);
   const button = event.target.querySelector('button[type="submit"]');
   note.className = "result";
   note.textContent = "Waiting for the wallet…";
   setListBusy(button, "Signing…");
   try {
-    const signature = await signMessage(connected.id, address, listMessage(kind, height, price, timestamp));
-    setListBusy(button, "Building the sale…");
     const inscriptionId = kind === "bitmap" ? yourBitmaps.get(height)?.id : sealByHeight(height)?.id;
     if (!inscriptionId) throw new Error("The inscription id is missing.");
-    const satpoint = await fetchSatpoint(inscriptionId);
-    if (satpoint.address && satpoint.address !== address) throw new Error("The inscription is not held at this address.");
-    const addrs = await getAddresses(connected.id);
-    const sellerPubkey = addrs?.ordinals?.pubkey || "";
-    const network = networkOf(address);
-    const sellPsbt = await buildSellPsbt({ inscription: satpoint, sellerAddress: address, sellerPubkey, price, network });
-    setListBusy(button, "Signing the sale…");
-    const signed = await signPsbt(connected.id, sellPsbt, { address, indices: [0], sighashTypes: [0x83], network });
-    setListBusy(button, "Saving…");
-    const payload = { kind, height, price, address, timestamp, signature, psbt: toBase64Psbt(signed), satpoint: `${satpoint.txid}:${satpoint.vout}:${satpoint.offset}` };
-    if (kind === "bitmap") payload.id = yourBitmaps.get(height)?.id || "";
-    await postListing("/api/list", payload);
-    await reloadListings();
+    await listInscription({ kind, height, inscriptionId, price, address, onBusy: (label) => setListBusy(button, label) });
     repaintListDialog(`Listed ${height}.${kind} for ${btcLabel(price)}.`);
   } catch (error) {
     setListIdle();
@@ -1681,6 +1797,187 @@ listDialogBody.addEventListener("click", async (event) => {
     note.className = "result bad";
     note.textContent = `Could not cancel: ${error.message}`;
   }
+});
+
+// --- Testnet only: list and buy by inscription id / height ---
+// On a testnet the drawer still reads seals.json and /api/bitmaps (mainnet), so
+// a testnet seal never appears there. These forms take the id or the height and
+// run the same sale flow, storing the listing in localStorage.
+
+function setTestnetListVisible() {
+  const section = document.querySelector("#testnet-list");
+  if (!section) return;
+  const show = Boolean(connected && isTestnetMode());
+  section.hidden = !show;
+  if (!show) return;
+  const signet = isSignetMode();
+  const normal = document.querySelector("#testnet-list-form");
+  const manual = document.querySelector("#signet-list-form");
+  if (normal) normal.hidden = signet;
+  if (manual) manual.hidden = !signet;
+  const copy = document.querySelector("#testnet-list-copy");
+  if (copy) copy.textContent = signet
+    ? "Signet: no public indexer, so enter the satpoint and the inscription value manually."
+    : "Dev only. Paste the inscription id; the text is read from the testnet indexer.";
+}
+
+let testnetBuyKind = "seal";
+
+document.querySelector("#testnet-buy-kind")?.addEventListener("click", (event) => {
+  const button = event.target.closest("[data-testnet-buy-kind]");
+  if (!button) return;
+  testnetBuyKind = button.dataset.testnetBuyKind;
+  for (const item of document.querySelectorAll("[data-testnet-buy-kind]")) {
+    const on = item === button;
+    item.classList.toggle("on", on);
+    item.setAttribute("aria-pressed", on ? "true" : "false");
+  }
+});
+
+document.querySelector("#testnet-list-form")?.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const note = document.querySelector("#testnet-list-note");
+  const idInput = document.querySelector("#testnet-list-id");
+  const priceInput = document.querySelector("#testnet-list-price");
+  const button = event.target.querySelector('button[type="submit"]');
+  const id = idInput.value.trim();
+  const btc = Number(priceInput.value);
+  const price = Math.round(btc * 1e8);
+  if (!/^[0-9a-f]{64}i\d+$/i.test(id)) {
+    note.className = "result bad";
+    note.textContent = "Paste a full inscription id (64 hex characters, then i and a number).";
+    return;
+  }
+  if (!Number.isFinite(btc) || btc <= 0 || price < 1000 || price % 1000 !== 0) {
+    note.className = "result bad";
+    note.textContent = "Price must be in BTC, at least 0.00001, with at most 5 decimals.";
+    return;
+  }
+  if (!connected) {
+    note.className = "result bad";
+    note.textContent = "Connect a wallet first.";
+    return;
+  }
+  const address = connected.accounts[0] || "";
+  note.className = "result";
+  note.textContent = "Reading the inscription…";
+  button.disabled = true;
+  const label = button.textContent;
+  try {
+    const text = await fetchInscriptionText(id);
+    const match = /^(\d+)\.(seal|bitmap)$/.exec(text);
+    if (!match) throw new Error(`Not a seal or bitmap text: ${text.slice(0, 40)}`);
+    const height = Number(match[1]);
+    const kind = match[2];
+    note.textContent = `Found ${height}.${kind}. Waiting for the wallet…`;
+    await listInscription({ kind, height, inscriptionId: id, price, address, onBusy: (next) => { button.textContent = next; } });
+    note.className = "result";
+    note.textContent = `Listed ${height}.${kind} for ${btcLabel(price)}.`;
+    idInput.value = "";
+    priceInput.value = "";
+  } catch (error) {
+    note.className = "result bad";
+    note.textContent = `Could not list: ${error.message}`;
+  } finally {
+    button.disabled = false;
+    button.textContent = label;
+  }
+});
+
+let signetListKind = "seal";
+
+document.querySelector("#signet-list-kind")?.addEventListener("click", (event) => {
+  const button = event.target.closest("[data-signet-list-kind]");
+  if (!button) return;
+  signetListKind = button.dataset.signetListKind;
+  for (const item of document.querySelectorAll("[data-signet-list-kind]")) {
+    const on = item === button;
+    item.classList.toggle("on", on);
+    item.setAttribute("aria-pressed", on ? "true" : "false");
+  }
+});
+
+document.querySelector("#signet-list-form")?.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const note = document.querySelector("#signet-list-note");
+  const id = document.querySelector("#signet-list-id").value.trim();
+  const height = Number(document.querySelector("#signet-list-height").value);
+  const satpointRaw = document.querySelector("#signet-list-satpoint").value.trim();
+  const valueSats = Number(document.querySelector("#signet-list-value").value);
+  const btc = Number(document.querySelector("#signet-list-price").value);
+  const price = Math.round(btc * 1e8);
+  const m = /^([0-9a-f]{64}):(\d+):(\d+)$/i.exec(satpointRaw);
+  if (!/^[0-9a-f]{64}i\d+$/i.test(id)) {
+    note.className = "result bad";
+    note.textContent = "Paste a full inscription id (64 hex characters, then i and a number).";
+    return;
+  }
+  if (!Number.isInteger(height) || height < 0) {
+    note.className = "result bad";
+    note.textContent = "Enter the block height of the seal or bitmap.";
+    return;
+  }
+  if (!m) {
+    note.className = "result bad";
+    note.textContent = "Satpoint must be txid:vout:offset (offset is a sat number).";
+    return;
+  }
+  if (!Number.isInteger(valueSats) || valueSats <= 0) {
+    note.className = "result bad";
+    note.textContent = "Enter the inscription UTXO value in sats (usually 546).";
+    return;
+  }
+  if (!Number.isFinite(btc) || btc <= 0 || price < 1000 || price % 1000 !== 0) {
+    note.className = "result bad";
+    note.textContent = "Price must be in BTC, at least 0.00001, with at most 5 decimals.";
+    return;
+  }
+  if (!connected) {
+    note.className = "result bad";
+    note.textContent = "Connect a wallet first.";
+    return;
+  }
+  const button = event.target.querySelector('button[type="submit"]');
+  const label = button.textContent;
+  button.disabled = true;
+  note.className = "result";
+  note.textContent = "Waiting for the wallet…";
+  try {
+    const satpoint = { txid: m[1], vout: Number(m[2]), offset: Number(m[3]), value: valueSats };
+    await listInscription({ kind: signetListKind, height, inscriptionId: id, price, onBusy: (next) => { button.textContent = next; }, satpoint });
+    note.className = "result";
+    note.textContent = `Listed ${height}.${signetListKind} for ${btcLabel(price)}.`;
+    document.querySelector("#signet-list-id").value = "";
+    document.querySelector("#signet-list-satpoint").value = "";
+    document.querySelector("#signet-list-value").value = "";
+    document.querySelector("#signet-list-price").value = "";
+  } catch (error) {
+    note.className = "result bad";
+    note.textContent = `Could not list: ${error.message}`;
+  } finally {
+    button.disabled = false;
+    button.textContent = label;
+  }
+});
+
+document.querySelector("#testnet-buy-form")?.addEventListener("submit", (event) => {
+  event.preventDefault();
+  const note = document.querySelector("#testnet-buy-note");
+  const height = Number(document.querySelector("#testnet-buy-height").value);
+  if (!Number.isInteger(height) || height < 0) {
+    note.className = "result bad";
+    note.textContent = "Enter the block height of the listing.";
+    return;
+  }
+  const listing = listingFor(testnetBuyKind, height);
+  if (!listing || !listing.psbt) {
+    note.className = "result bad";
+    note.textContent = `No ${testnetBuyKind} listing with a PSBT at ${height}.`;
+    return;
+  }
+  note.className = "result";
+  note.textContent = `Opening ${height}.${testnetBuyKind}…`;
+  openBuyDialog(testnetBuyKind, height);
 });
 
 // Drawer open/close and the wallet card actions.
@@ -1778,7 +2075,7 @@ async function load() {
   if (connected) renderWallet();
 }
 
-connected = loadConnection();
+connected = PUBLIC_SITE ? null : loadConnection();
 paintWallet(false);
 paintMarketMenu();
 paintMarketSpecialButton();

@@ -1,6 +1,6 @@
 import { bitmapSvg, logTxSize } from "./bitmap.js?v=7";
 import { figureBits, glyphSvg } from "./glyph.js?v=11";
-import { allWallets, availableWallets, clearConnection, connectWallet, getAddresses, getDirtyOutpoints, isMobileDevice, loadConnection, saveConnection, signMessage, signPsbt } from "./wallet.js?v=20";
+import { allWallets, availableWallets, clearConnection, connectWallet, getAddresses, getDirtyOutpoints, isMobileDevice, loadConnection, saveConnection, signMessage, signPsbt } from "./wallet.js?v=22";
 import { cancelMessage, listingKey, listMessage, loadBtcPrice, loadListings, postJson } from "./market-lib.js?v=5";
 import { rings, isSquare, isFibonacci, PERFECT_NUMBERS, CONSTANT_HEIGHTS, CURIOSITY_HEIGHTS, SPECIAL_FILTERS, SPECIAL_BY_KEY, specialTest, specialLabel, SHAPE_FILTERS, SHAPE_BY_KEY, CANONICAL_SHAPES, shapeOf, shapeTest, shapeMatches, shapeIcon, shapeReading } from "./filters.js?v=1";
 
@@ -4568,10 +4568,10 @@ function renderWalletMobile() {
   walletMenu.className = "wallet-menu mobile";
   walletMenu.innerHTML = `
     <button type="button" class="wallet-mobile-close" aria-label="Close">×</button>
-    <p class="wallet-mobile-note">On a phone, wallets are apps, not browser extensions. Copy the link and open it in your wallet's built-in dapp browser to connect.</p>
+    <p class="wallet-mobile-note">On a phone, wallets are apps, not browser extensions. Copy the link and open it in your wallet's built-in dapp browser to connect. TAP is desktop-only; on mobile use UniSat.</p>
     <button type="button" class="chip" id="wallet-copy-link">Copy link</button>
     <div class="wallet-mobile-list">
-      ${allWallets().map((w) => `
+      ${allWallets().filter((w) => w.id !== "tap").map((w) => `
         <div class="wallet-mobile-item">
           <span class="wallet-logo" style="background:${w.color}"><img src="${w.logo}" alt="" loading="lazy" onerror="this.remove()"></span>
           <span class="wallet-mobile-name">${w.name}</span>

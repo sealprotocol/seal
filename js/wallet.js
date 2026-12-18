@@ -181,7 +181,7 @@ const PROVIDERS = [
       // form is hex; fall back to base64 only for the mobile "Argument must be
       // a Buffer" error (some mobile builds).
       const inputForSigns = (indices || []).map((index) => ({ index, address, ...(sighashTypes ? { sighashTypes } : {}) }));
-      const options = { autoFinalized: false, inputForSigns };
+      const options = { autoFinalized: false, inputForSigns, toSignInputs: inputForSigns };
       try {
         return await t.signPsbt(base64ToHex(psbtBase64), options);
       } catch (error) {
@@ -215,6 +215,9 @@ function base64ToHex(b64) {
 
 export function availableWallets() {
   return PROVIDERS.filter((provider) => {
+    // TAP Wallet's mobile sign screen is not usable for this flow; show it
+    // only on desktop (mobile tests use UniSat).
+    if (provider.id === "tap" && isMobileDevice()) return false;
     try {
       return provider.detect();
     } catch {
@@ -319,6 +322,10 @@ export function loadConnection() {
     if (!raw) return null;
     const parsed = JSON.parse(raw);
     if (!parsed || typeof parsed.id !== "string" || !Array.isArray(parsed.accounts)) return null;
+    if (parsed.id === "tap" && isMobileDevice()) {
+      clearConnection();
+      return null;
+    }
     return { id: parsed.id, name: String(parsed.name || ""), accounts: parsed.accounts.map(String) };
   } catch {
     return null;
