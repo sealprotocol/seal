@@ -4,7 +4,7 @@
 
 import { bitmapSvg, bitmapLayout, logTxSize } from "./bitmap.js?v=7";
 import { glyphSvg } from "./glyph.js?v=11";
-import { allWallets, availableWallets, clearConnection, connectWallet, getAddresses, isMobileDevice, loadConnection, saveConnection, signMessage, signPsbt } from "./wallet.js?v=19";
+import { allWallets, availableWallets, clearConnection, connectWallet, getAddresses, isMobileDevice, loadConnection, saveConnection, signMessage, signPsbt } from "./wallet.js?v=20";
 import { listingKind, listingKey, loadListings, loadBtcPrice, usdForSats, postJson, listMessage, cancelMessage } from "./market-lib.js?v=5";
 import { buildSellPsbt, buildBuyPsbt, finalizeBuyPsbt } from "./sale.js?v=2";
 import { SPECIAL_FILTERS, SHAPE_FILTERS, SHAPE_BY_KEY, CANONICAL_SHAPES, shapeOf, shapeMatches, shapeIcon, specialLabel, rings } from "./filters.js?v=1";
@@ -839,7 +839,7 @@ walletConnect.addEventListener("click", () => {
       renderWalletMobile();
       return;
     }
-    showWalletNote("No wallet detected. Install UniSat, Xverse, Leather, or OKX and reload.", true);
+    showWalletNote("No wallet detected. Install UniSat, Xverse, or OKX and reload.", true);
     return;
   }
   if (wallets.length === 1) {
@@ -935,7 +935,7 @@ function b64encode(bytes) {
   return btoa(s);
 }
 
-// Wallets return the signed PSBT as base64 (Xverse) or hex (UniSat/Leather).
+// Wallets return the signed PSBT as base64 (Xverse) or hex (UniSat/OKX/TAP).
 // Normalize to base64 so the buyer can parse it.
 function toBase64Psbt(signed) {
   if (typeof signed !== "string") return signed;

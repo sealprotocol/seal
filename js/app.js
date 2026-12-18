@@ -1,6 +1,6 @@
 import { bitmapSvg, logTxSize } from "./bitmap.js?v=7";
 import { figureBits, glyphSvg } from "./glyph.js?v=11";
-import { allWallets, availableWallets, clearConnection, connectWallet, getAddresses, getDirtyOutpoints, isMobileDevice, loadConnection, saveConnection, signMessage, signPsbt } from "./wallet.js?v=19";
+import { allWallets, availableWallets, clearConnection, connectWallet, getAddresses, getDirtyOutpoints, isMobileDevice, loadConnection, saveConnection, signMessage, signPsbt } from "./wallet.js?v=20";
 import { cancelMessage, listingKey, listMessage, loadBtcPrice, loadListings, postJson } from "./market-lib.js?v=5";
 import { rings, isSquare, isFibonacci, PERFECT_NUMBERS, CONSTANT_HEIGHTS, CURIOSITY_HEIGHTS, SPECIAL_FILTERS, SPECIAL_BY_KEY, specialTest, specialLabel, SHAPE_FILTERS, SHAPE_BY_KEY, CANONICAL_SHAPES, shapeOf, shapeTest, shapeMatches, shapeIcon, shapeReading } from "./filters.js?v=1";
 
@@ -3562,9 +3562,6 @@ function inscribeDialogHtml(heights) {
           <div class="market-menu" id="inscribe-market-menu" role="menu" hidden>${marketOptions}</div>
         </div>`
       : `<button type="button" class="inscribe inscribe-outline" id="inscribe-dialog-connect">Connect wallet</button>`;
-  const leatherNote = connected?.id === "leather"
-    ? `<p class="facts on">Leather ended Ordinals support on May 18, 2026: it treats every coin as plain bitcoin and won't protect inscribed coins. Our server-side check (UniSat + blockspace.to) still filters them before building the transaction.</p>`
-    : "";
   const feeRow = connected ? (() => {
     const presets = [["fast", "Fast", feeRates.fast], ["halfHour", "30m", feeRates.halfHour], ["hour", "1h", feeRates.hour]];
     const chips = presets.map(([key, label, value]) => `<button type="button" class="chip${inscribeFeeMode === key ? " on" : ""}" data-fee-mode="${key}">${label} ${value || "—"}</button>`).join("");
@@ -3597,7 +3594,6 @@ function inscribeDialogHtml(heights) {
   return `
     <h3 id="inscribe-dialog-title">${heading}</h3>
     <p class="facts">${intro}</p>
-    ${leatherNote}
     ${ordered.length ? `<ul class="inscribe-list">${list}</ul>` : ""}
     <p class="inscribe-progress" id="inscribe-dialog-progress" hidden></p>
     <p class="result" id="inscribe-dialog-status" role="status"></p>
@@ -3624,7 +3620,7 @@ function inscribeWalletPickerHtml(heights, note = "") {
     <h3 id="inscribe-dialog-title">Connect a wallet</h3>
     <p class="facts">Choose the wallet to inscribe with.</p>
     ${note ? `<p class="facts on">${escapeText(note)}</p>` : ""}
-    ${wallets.length ? `<div class="inscribe-actions">${buttons}</div>` : `<p class="facts on">No wallet detected. Install UniSat, Xverse, Leather, or OKX and reload.</p>`}
+    ${wallets.length ? `<div class="inscribe-actions">${buttons}</div>` : `<p class="facts on">No wallet detected. Install UniSat, Xverse, or OKX and reload.</p>`}
     <div class="inscribe-actions">
       <button type="button" class="chip" id="inscribe-dialog-cancel">Cancel</button>
     </div>
@@ -4210,7 +4206,7 @@ function supportWalletPickerHtml(note = "") {
     <h3 id="support-dialog-title">Connect a wallet</h3>
     <p class="facts">Choose the wallet to support with.</p>
     ${note ? `<p class="facts on">${escapeText(note)}</p>` : ""}
-    ${wallets.length ? `<div class="inscribe-actions">${buttons}</div>` : `<p class="facts on">No wallet detected. Install UniSat, Xverse, Leather, or OKX and reload.</p>`}
+    ${wallets.length ? `<div class="inscribe-actions">${buttons}</div>` : `<p class="facts on">No wallet detected. Install UniSat, Xverse, or OKX and reload.</p>`}
     <div class="inscribe-actions">
       <button type="button" class="chip" id="support-dialog-cancel">Cancel</button>
     </div>
@@ -4638,7 +4634,7 @@ function startWalletConnect() {
       renderWalletMobile();
       return;
     }
-    showWalletNote("No wallet detected. Install UniSat, Xverse, Leather, or OKX and reload.", true);
+    showWalletNote("No wallet detected. Install UniSat, Xverse, or OKX and reload.", true);
     return;
   }
   if (wallets.length === 1) {

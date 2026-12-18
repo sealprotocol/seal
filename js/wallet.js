@@ -106,56 +106,6 @@ const PROVIDERS = [
     },
   },
   {
-    id: "leather",
-    name: "Leather",
-    color: "#d97706",
-    mark: "L",
-    logo: "https://leather.io/favicon.ico",
-    detect: () => typeof window.LeatherProvider !== "undefined" || typeof window.btc !== "undefined",
-    accounts: async () => {
-      const provider = window.LeatherProvider || window.btc;
-      if (!provider || typeof provider.request !== "function") throw new Error("Leather provider not found");
-      const out = await provider.request("getAddresses");
-      const addresses = out?.result?.addresses ?? out?.addresses ?? [];
-      return addresses.map((entry) => (typeof entry === "string" ? entry : entry?.address)).filter(Boolean);
-    },
-    // Leather returns several addresses with a `type` (p2tr, p2wpkh, ...).
-    addresses: async () => {
-      const provider = window.LeatherProvider || window.btc;
-      if (!provider || typeof provider.request !== "function") throw new Error("Leather provider not found");
-      const out = await provider.request("getAddresses");
-      const list = out?.result?.addresses ?? out?.addresses ?? [];
-      const accounts = (Array.isArray(list) ? list : []).map((entry) => (typeof entry === "string" ? { address: entry } : entry));
-      const ord = accounts.find((a) => a.type === "p2tr") || accounts.find((a) => /^(bc|tb)1p/i.test(a.address || ""));
-      const pay = accounts.find((a) => a.type === "p2wpkh") || accounts.find((a) => a !== ord);
-      if (!ord?.address) throw new Error("Leather returned no Taproot (p2tr) address.");
-      return {
-        payment: { address: pay?.address || ord.address, pubkey: pay?.publicKey || ord.publicKey || "" },
-        ordinals: { address: ord.address, pubkey: ord.publicKey || "" },
-      };
-    },
-    signPsbt: async (psbtBase64, { address, indices, network } = {}) => {
-      const provider = window.LeatherProvider || window.btc;
-      if (!provider || typeof provider.request !== "function") throw new Error("Leather provider not found");
-      // Leather mobile needs the network explicitly; desktop infers it.
-      const net = network === "mainnet" ? "mainnet" : network === "signet" ? "signet" : "testnet";
-      const out = await provider.request("signPsbt", { hex: base64ToHex(psbtBase64), network: net, broadcast: false });
-      const result = out?.result ?? out ?? {};
-      const signed = result?.hex;
-      if (!signed) throw new Error("Leather did not return a signed PSBT");
-      return signed;
-    },
-    signMessage: async (address, message) => {
-      const provider = window.LeatherProvider || window.btc;
-      if (!provider || typeof provider.request !== "function") throw new Error("Leather provider not found");
-      const out = await provider.request("signMessage", { message, paymentType: "p2tr" });
-      const result = out?.result ?? out ?? {};
-      const signature = result?.signature;
-      if (!signature) throw new Error("Leather did not return a signature");
-      return signature;
-    },
-  },
-  {
     id: "okx",
     name: "OKX",
     color: "#9AED2C",
