@@ -2,6 +2,7 @@ import { bitmapSvg, logTxSize } from "./bitmap.js?v=7";
 import { figureBits, glyphSvg } from "./glyph.js?v=11";
 import { allWallets, availableWallets, clearConnection, connectWallet, getAddresses, getDirtyOutpoints, isMobileDevice, loadConnection, saveConnection, signMessage, signPsbt } from "./wallet.js?v=22";
 import { cancelMessage, listingKey, listMessage, loadBtcPrice, loadListings, postJson } from "./market-lib.js?v=5";
+import { buildSellPsbt } from "./sale.js?v=7";
 import { rings, isSquare, isFibonacci, PERFECT_NUMBERS, CONSTANT_HEIGHTS, CURIOSITY_HEIGHTS, SPECIAL_FILTERS, SPECIAL_BY_KEY, specialTest, specialLabel, SHAPE_FILTERS, SHAPE_BY_KEY, CANONICAL_SHAPES, shapeOf, shapeTest, shapeMatches, shapeIcon, shapeReading } from "./filters.js?v=1";
 
 const MEMPOOLS = [
@@ -4318,6 +4319,66 @@ supportDialogBody?.addEventListener("change", (event) => {
   input.value = value;
 });
 
+// --- Sale helpers: satpoint, PSBT normalization, listing ---
+
+function fromHex(hex) {
+  const clean = String(hex).replace(/^0x/, "");
+  const out = new Uint8Array(clean.length / 2);
+  for (let i = 0; i < out.length; i += 1) out[i] = parseInt(clean.slice(i * 2, i * 2 + 2), 16);
+  return out;
+}
+
+function b64encode(bytes) {
+  let s = "";
+  for (const b of bytes) s += String.fromCharCode(b);
+  return btoa(s);
+}
+
+// Wallets return the signed PSBT as base64 (Xverse) or hex (UniSat/OKX/TAP).
+function toBase64Psbt(signed) {
+  if (typeof signed !== "string") return signed;
+  if (/^[0-9a-fA-F]+$/.test(signed) && signed.length % 2 === 0) return b64encode(fromHex(signed));
+  return signed;
+}
+
+// The inscription's current outpoint (txid:vout:offset) and value, through the
+// server-side UniSat proxy (token hidden, same origin).
+async function fetchSatpoint(id) {
+  const response = await fetch(`/api/unisat/v1/indexer/inscription/info/${encodeURIComponent(id)}`, { signal: AbortSignal.timeout(20000) });
+  if (!response.ok) throw new Error(`satpoint ${response.status}`);
+  const data = await response.json();
+  if (data?.code !== 0 || !data?.data) throw new Error("The indexer is busy; wait a few seconds and retry.");
+  const utxo = data.data.utxo;
+  if (!utxo || utxo.isSpent) throw new Error("The inscription is spent or not found.");
+  const offset = Number(utxo.inscriptions?.[0]?.offset || 0);
+  return { txid: utxo.txid, vout: Number(utxo.vout), offset, value: Number(utxo.satoshi), address: utxo.address };
+}
+
+// Build, sign and post a sale for one inscription. The seller signs the BIP-322
+// listing message and the sale PSBT (SIGHASH_SINGLE|ANYONECANPAY).
+async function listInscription({ kind, height, inscriptionId, price, address: fallbackAddress, onBusy }) {
+  const timestamp = Math.floor(Date.now() / 1000);
+  const addrs = await getAddresses(connected.id);
+  const address = addrs?.ordinals?.address || fallbackAddress || connected.accounts[0] || "";
+  if (!address) throw new Error("The wallet returned no ordinals address.");
+  onBusy?.("Signing…");
+  const signature = await signMessage(connected.id, address, listMessage(kind, height, price, timestamp));
+  onBusy?.("Building the sale…");
+  const satpoint = await fetchSatpoint(inscriptionId);
+  if (satpoint.address && satpoint.address !== address) throw new Error("The inscription is not held at this address.");
+  const sellerPubkey = addrs?.ordinals?.pubkey || "";
+  const network = /^(tb|bcrt)/i.test(address) ? "testnet3" : "mainnet";
+  const sellPsbt = await buildSellPsbt({ inscription: satpoint, sellerAddress: address, sellerPubkey, price, network });
+  onBusy?.("Signing the sale…");
+  const signed = await signPsbt(connected.id, sellPsbt, { address, indices: [0], sighashTypes: [0x83], network });
+  onBusy?.("Saving…");
+  const payload = { kind, height, price, address, seller: address, timestamp, signature, psbt: toBase64Psbt(signed), satpoint: `${satpoint.txid}:${satpoint.vout}:${satpoint.offset}`, id: inscriptionId };
+  if (satpoint.value) payload.value = Number(satpoint.value);
+  await postJson("/api/list", payload);
+  await reloadListings();
+  return payload;
+}
+
 // --- List dialog (market): list a seal or a bitmap for sale, from "Your wallet" ---
 
 const listDialog = document.querySelector("#list-dialog");
@@ -4513,19 +4574,14 @@ listDialogBody.addEventListener("submit", async (event) => {
   }
   const height = listDialogHeight;
   const kind = listDialogKind;
-  const address = connected.accounts[0] || "";
-  const timestamp = Math.floor(Date.now() / 1000);
   const button = event.target.querySelector('button[type="submit"]');
   note.className = "result";
   note.textContent = "Waiting for the wallet…";
   setListBusy(button, "Signing…");
   try {
-    const signature = await signMessage(connected.id, address, listMessage(kind, height, price, timestamp));
-    setListBusy(button, "Saving…");
-    const payload = { kind, height, price, address, timestamp, signature };
-    if (kind === "bitmap") payload.id = yourBitmaps.get(height)?.id || "";
-    await postJson("/api/list", payload);
-    await reloadListings();
+    const inscriptionId = kind === "bitmap" ? yourBitmaps.get(height)?.id : lookupSeal(height)?.id;
+    if (!inscriptionId) throw new Error("The inscription id is missing.");
+    await listInscription({ kind, height, inscriptionId, price, address: connected.accounts[0] || "", onBusy: (label) => setListBusy(button, label) });
     repaintListDialog(`Listed ${height}.${kind} for ${btcLabel(price)}.`);
   } catch (error) {
     setListIdle();
@@ -4541,7 +4597,8 @@ listDialogBody.addEventListener("click", async (event) => {
   const note = listDialogBody.querySelector("#list-note");
   const height = listDialogHeight;
   const kind = listDialogKind;
-  const address = connected.accounts[0] || "";
+  const addrs = await getAddresses(connected.id);
+  const address = addrs?.ordinals?.address || connected.accounts[0] || "";
   const timestamp = Math.floor(Date.now() / 1000);
   note.className = "result";
   note.textContent = "Waiting for the wallet…";
