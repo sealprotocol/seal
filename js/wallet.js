@@ -110,8 +110,9 @@ const PROVIDERS = [
     },
     disconnect: async () => {
       const provider = window.XverseProviders?.BitcoinProvider;
-      if (provider && typeof provider.request === "function") {
-        try { await provider.request("disconnect"); } catch {}
+      if (!provider || typeof provider.request !== "function") return;
+      for (const method of ["wallet_disconnect", "disconnect"]) {
+        try { await provider.request(method); return; } catch {}
       }
     },
   },
@@ -288,6 +289,12 @@ export function isMobileDevice() {
 export async function connectWallet(id) {
   const provider = PROVIDERS.find((entry) => entry.id === id);
   if (!provider) throw new Error("Unknown wallet");
+  // General rule: drop any stale site connection first, so the wallet returns
+  // its currently active account (the user may have switched accounts in the
+  // wallet UI). Works for every Connect entry point (home, market, dialogs).
+  if (typeof provider.disconnect === "function") {
+    try { await provider.disconnect(); } catch {}
+  }
   const accounts = await provider.accounts();
   const list = (Array.isArray(accounts) ? accounts : []).map((entry) => String(entry)).filter(Boolean);
   return { id: provider.id, name: provider.name, accounts: list };
