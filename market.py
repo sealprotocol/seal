@@ -1068,6 +1068,7 @@ def handle_list(body):
             "seller": address,
             "createdAt": int(timestamp),
             "status": "active",
+            "verified": True,
             "satpoint": satpoint,
             "psbt": psbt,
         })

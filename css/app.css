@@ -593,6 +593,94 @@ button.chip.on {
   color: var(--muted);
 }
 
+/* Verified badge: the shield on a market card and the proof popover. */
+.seal span.seal-title { display: inline-flex; align-items: center; gap: 6px; }
+.verify-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--orange);
+  cursor: pointer;
+  transition: color 0.2s ease, filter 0.2s ease, transform 0.2s ease;
+}
+.verify-badge .verify-icon { display: block; width: 16px; height: 16px; }
+.verify-badge:hover,
+.verify-badge:focus-visible {
+  color: #ffd166;
+  filter: drop-shadow(0 0 6px rgba(247, 147, 26, 0.75));
+  transform: scale(1.12);
+  outline: none;
+}
+.seal:hover .verify-badge {
+  color: #ffd166;
+  filter: drop-shadow(0 0 5px rgba(247, 147, 26, 0.6));
+}
+.verify-trust {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  margin: 0 0 10px;
+  padding: 4px 10px;
+  border: 1px solid rgba(247, 147, 26, 0.4);
+  border-radius: 999px;
+  background: rgba(247, 147, 26, 0.08);
+  color: #ffd166;
+  font-family: var(--mono);
+  font-size: 12px;
+  cursor: pointer;
+  transition: border-color 0.2s ease, box-shadow 0.2s ease;
+}
+.verify-trust:hover,
+.verify-trust:focus-visible {
+  border-color: var(--orange);
+  box-shadow: 0 0 12px rgba(247, 147, 26, 0.25);
+  outline: none;
+}
+.verify-trust .verify-icon { display: block; width: 15px; height: 15px; }
+.verify-pop {
+  position: fixed;
+  z-index: 60;
+  width: min(320px, calc(100vw - 16px));
+  padding: 12px 14px;
+  border: 1px solid var(--orange);
+  border-radius: 8px;
+  background: var(--panel);
+  color: var(--text);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.5);
+  font-family: var(--mono);
+  font-size: 12px;
+  animation: verify-pop-in 0.16s ease-out;
+}
+@keyframes verify-pop-in {
+  from { opacity: 0; transform: translateY(-4px); }
+  to { opacity: 1; transform: none; }
+}
+.verify-pop-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-bottom: 8px;
+  color: #ffd166;
+  font-size: 13px;
+}
+.verify-pop-head .verify-icon { display: block; width: 18px; height: 18px; color: var(--orange); }
+.verify-pop dl { display: grid; grid-template-columns: auto 1fr; gap: 4px 10px; margin: 0; }
+.verify-pop dt { color: var(--muted); }
+.verify-pop dd { margin: 0; overflow-wrap: anywhere; }
+.verify-pop dd a { color: var(--orange); text-decoration: none; }
+.verify-pop dd a:hover { text-decoration: underline; }
+.verify-pop-note { margin: 10px 0 0; color: var(--muted); font-size: 11px; line-height: 1.4; }
+@media (prefers-reduced-motion: reduce) {
+  .verify-pop { animation: none; }
+  .verify-badge { transition: none; }
+}
+
 .wallet-menu.mobile {
   min-width: 260px;
   max-width: calc(100vw - 16px);

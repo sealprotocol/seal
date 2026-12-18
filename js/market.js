@@ -15,6 +15,7 @@ const PUBLIC_SITE = location.hostname === "sealprotocol.art";
 
 const marketMade = document.querySelector("#market-made");
 const marketStatus = document.querySelector("#market-status");
+const marketTrust = document.querySelector("#market-trust");
 const marketBuySelected = document.querySelector("#market-buy-selected");
 
 const walletEl = document.querySelector("#wallet");
@@ -136,6 +137,110 @@ function sats(value) {
   return `${Number(value).toLocaleString("en-US", { useGrouping: false })} sats`;
 }
 
+// --- Verified badge: market.py checks every listing on-chain before writing it
+// (first valid seal/bitmap, holder confirmed). The shield shows that proof;
+// clicking it opens the details. ---
+
+const VERIFY_SHIELD = `<svg class="verify-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.5 4.5 5.4v6.1c0 4.6 3.1 8.6 7.5 10 4.4-1.4 7.5-5.4 7.5-10V5.4L12 2.5Z" fill="currentColor"/><path d="m8.4 12.1 2.5 2.5 4.7-5" fill="none" stroke="#1a1206" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+
+function isVerified(listing) {
+  // Listings written before the flag existed were still validated on write.
+  return Boolean(listing) && listing.verified !== false;
+}
+
+function verifyBadge(kind, height, listing) {
+  if (!isVerified(listing)) return "";
+  const label = `Verified on-chain: first valid ${height}.${kind}`;
+  return `<button type="button" class="verify-badge" data-verify="${kind}:${height}" title="${label}" aria-label="${label}">${VERIFY_SHIELD}</button>`;
+}
+
+let verifyPop = null;
+
+function closeVerifyPop() {
+  if (verifyPop) {
+    verifyPop.remove();
+    verifyPop = null;
+  }
+}
+
+function placeVerifyPop(pop, anchor) {
+  const rect = anchor.getBoundingClientRect();
+  const width = pop.offsetWidth;
+  const height = pop.offsetHeight;
+  let left = rect.left;
+  let top = rect.bottom + 6;
+  if (left + width > window.innerWidth - 8) left = window.innerWidth - width - 8;
+  if (left < 8) left = 8;
+  if (top + height > window.innerHeight - 8) top = rect.top - height - 6;
+  if (top < 8) top = 8;
+  pop.style.left = `${left}px`;
+  pop.style.top = `${top}px`;
+}
+
+function openVerifyPop(anchor, kind, height) {
+  closeVerifyPop();
+  const listing = listingFor(kind, height);
+  if (!listing) return;
+  const seal = kind === "seal" ? sealByHeight(height) : null;
+  const id = kind === "seal" ? (seal?.id || listing.id || "") : (listing.id || "");
+  const holder = kind === "seal" ? (seal?.address || listing.seller || "") : (listing.seller || "");
+  const confirmed = kind === "seal" ? Number(seal?.confirmed || 0) : 0;
+  const method = kind === "seal"
+    ? `First inscription of ${height}.seal`
+    : (height < 840000 ? "BitmapOCI on-chain index" : "Earliest copy in the block scan");
+  const idLink = id
+    ? `<a href="https://ordinals.com/inscription/${encodeURIComponent(id)}" target="_blank" rel="noopener noreferrer">${escapeText(shortId(id))}</a>`
+    : "—";
+  const holderLink = holder
+    ? `<a href="https://mempool.space/address/${encodeURIComponent(holder)}" target="_blank" rel="noopener noreferrer">${escapeText(shortAddress(holder))}</a>`
+    : "—";
+  const pop = document.createElement("div");
+  pop.className = "verify-pop";
+  pop.setAttribute("role", "dialog");
+  pop.setAttribute("aria-label", "Verification details");
+  pop.innerHTML = `
+    <div class="verify-pop-head">${VERIFY_SHIELD}<b>Verified on-chain</b></div>
+    <dl>
+      <dt>Item</dt><dd>${height}.${kind}</dd>
+      <dt>Proof</dt><dd>${escapeText(method)}</dd>
+      <dt>Inscription</dt><dd>${idLink}</dd>
+      <dt>Holder</dt><dd>${holderLink}</dd>
+      ${confirmed ? `<dt>Confirmed</dt><dd>block ${confirmed.toLocaleString("en-US", { useGrouping: false })}</dd>` : ""}
+    </dl>
+    <p class="verify-pop-note">Checked by the market server when listed: the first valid inscription and its holder.</p>
+  `;
+  document.body.appendChild(pop);
+  verifyPop = pop;
+  placeVerifyPop(pop, anchor);
+}
+
+function openTrustPop(anchor) {
+  closeVerifyPop();
+  const pop = document.createElement("div");
+  pop.className = "verify-pop";
+  pop.setAttribute("role", "dialog");
+  pop.setAttribute("aria-label", "How listings are verified");
+  pop.innerHTML = `
+    <div class="verify-pop-head">${VERIFY_SHIELD}<b>Verified on-chain</b></div>
+    <p class="verify-pop-note">Every listing is checked by the market server before it is published: it must be the first valid inscription of {height}.seal or {height}.bitmap, and the connected address must be its holder. A later copy of the text cannot be listed.</p>
+  `;
+  document.body.appendChild(pop);
+  verifyPop = pop;
+  placeVerifyPop(pop, anchor);
+}
+
+document.addEventListener("click", (event) => {
+  if (!verifyPop) return;
+  if (verifyPop.contains(event.target)) return;
+  if (event.target.closest("[data-verify], #market-trust")) return;
+  closeVerifyPop();
+});
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape") closeVerifyPop();
+});
+window.addEventListener("resize", closeVerifyPop);
+window.addEventListener("scroll", closeVerifyPop, true);
+
 // Same shape app.js builds from a seals.json row, so glyphSvg draws the picture.
 function storedBlock(seal) {
   if (typeof seal.hash !== "string" || !/^[0-9a-f]{64}$/i.test(seal.hash)) return null;
@@ -217,13 +322,14 @@ function sealByHeight(height) {
   return seals.find((seal) => Number(seal.height) === Number(height)) || null;
 }
 
-function sealCard(seal, block, extra = "") {
+function sealCard(seal, block, extra = "", listing = null) {
   const inscription = `https://ordinals.com/inscription/${encodeURIComponent(seal.id)}`;
+  const badge = verifyBadge("seal", block.height, listing);
   return `
     <article class="seal" data-height="${block.height}" data-kind="seal">
       ${glyphImage(block)}
       <div>
-        <span>${block.height}.seal</span>
+        <span class="seal-title">${block.height}.seal${badge}</span>
         <small>${Number(block.tx_count).toLocaleString("en-US", { useGrouping: false })} tx</small>
         <a href="${inscription}" title="${escapeText(seal.id)}">${escapeText(shortId(seal.id))}</a>
         ${extra}
@@ -240,11 +346,12 @@ function bitmapCard(listing, extra = "") {
     : bitmapGlyph(height);
   const id = String(listing.id || "");
   const inscription = `https://ordinals.com/inscription/${encodeURIComponent(id)}`;
+  const badge = verifyBadge("bitmap", height, listing);
   return `
     <article class="seal" data-height="${height}" data-kind="bitmap">
       ${picture}
       <div>
-        <span>${height}.bitmap</span>
+        <span class="seal-title">${height}.bitmap${badge}</span>
         <small>bitmap</small>
         <a href="${inscription}" title="${escapeText(id)}">${escapeText(shortId(id))}</a>
         ${extra}
@@ -290,19 +397,37 @@ function renderSale() {
       const seal = sealByHeight(listing.height);
       const block = seal ? storedBlock(seal) : null;
       if (!seal || !block) return "";
-      return sealCard(seal, block, extra);
+      return sealCard(seal, block, extra, listing);
     })
     .filter(Boolean);
   if (!rows.length) {
     marketStatus.className = "result";
     marketStatus.textContent = `No ${marketKind === "bitmap" ? "bitmaps" : "seals"} for sale yet.`;
     marketMade.innerHTML = "";
+    renderTrust();
     return;
   }
   marketStatus.className = "result";
   marketStatus.textContent = `${rows.length} ${marketKind === "bitmap" ? "bitmap" : "seal"}${rows.length === 1 ? "" : "s"} for sale.`;
   marketMade.innerHTML = rows.join("");
+  renderTrust();
   updateBatchButton();
+}
+
+function renderTrust() {
+  if (!marketTrust) return;
+  const active = activeListings();
+  const total = active.length;
+  if (!total) {
+    marketTrust.hidden = true;
+    marketTrust.innerHTML = "";
+    return;
+  }
+  const verified = active.filter(isVerified).length;
+  marketTrust.hidden = false;
+  marketTrust.innerHTML = `${VERIFY_SHIELD}<span>${verified === total
+    ? `All ${total} listing${total === 1 ? "" : "s"} verified on-chain`
+    : `${verified} of ${total} listings verified on-chain`}</span>`;
 }
 
 // --- Filter: one dropdown, the same pattern as the Inscribed list ---
@@ -2339,10 +2464,21 @@ walletDrawerCopy?.addEventListener("click", async () => {
 });
 
 marketMade.addEventListener("click", (event) => {
+  const verifyButton = event.target.closest("[data-verify]");
+  if (verifyButton) {
+    const [kind, h] = verifyButton.dataset.verify.split(":");
+    openVerifyPop(verifyButton, kind, Number(h));
+    return;
+  }
   const buyButton = event.target.closest("[data-buy]");
   if (!buyButton) return;
   const [kind, h] = buyButton.dataset.buy.split(":");
   openBuyDialog(kind, Number(h));
+});
+
+marketTrust?.addEventListener("click", (event) => {
+  event.stopPropagation();
+  openTrustPop(marketTrust);
 });
 
 marketMade.addEventListener("change", (event) => {
