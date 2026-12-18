@@ -18,6 +18,7 @@ Routes:
 """
 
 import base64
+import hashlib
 import json
 import os
 import re
@@ -607,6 +608,321 @@ def warm_markets():
         print(f"markets: warm failed {error!r}", flush=True)
 
 
+# --- Sale PSBT validation -------------------------------------------------
+# A listing carries the seller's signed sale PSBT (one input = the inscription
+# UTXO, one output = price + postage back to the seller, SIGHASH_SINGLE|
+# ANYONECANPAY). Before publishing it we check that the PSBT really commits to
+# the satpoint, the seller and the price, and that the UTXO carries only this
+# one inscription (otherwise a buyer would move the others too).
+
+UNISAT_PROXY = os.environ.get("SEAL_UNISAT_PROXY", "http://127.0.0.1:8792")
+SIGHASH_SINGLE_ANYONECANPAY = 0x83
+BECH32_CHARSET = "qpzry9x8gf2tvdw0s3jn54khce6mua7l"
+BECH32_CONST = 1
+BECH32M_CONST = 0x2BC830A3
+BASE58_CHARSET = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
+
+
+def _bech32_polymod(values):
+    generator = (0x3B6A57B2, 0x26508E6D, 0x1EA119FA, 0x3D4233DD, 0x2A1462B3)
+    chk = 1
+    for value in values:
+        top = chk >> 25
+        chk = ((chk & 0x1FFFFFF) << 5) ^ value
+        for i in range(5):
+            if (top >> i) & 1:
+                chk ^= generator[i]
+    return chk
+
+
+def _bech32_hrp_expand(hrp):
+    return [ord(c) >> 5 for c in hrp] + [0] + [ord(c) & 31 for c in hrp]
+
+
+def _bech32_decode(address):
+    if not address or (address.lower() != address and address.upper() != address):
+        raise ValueError("invalid address")
+    text = address.lower()
+    pos = text.rfind("1")
+    if pos < 1 or pos + 7 > len(text):
+        raise ValueError("invalid address")
+    hrp = text[:pos]
+    data = []
+    for char in text[pos + 1:]:
+        index = BECH32_CHARSET.find(char)
+        if index < 0:
+            raise ValueError("invalid address")
+        data.append(index)
+    checksum = _bech32_polymod(_bech32_hrp_expand(hrp) + data)
+    if checksum == BECH32_CONST:
+        encoding = "bech32"
+    elif checksum == BECH32M_CONST:
+        encoding = "bech32m"
+    else:
+        raise ValueError("invalid address")
+    return hrp, data[:-6], encoding
+
+
+def _convertbits(data, frombits, tobits, pad=True):
+    acc = 0
+    bits = 0
+    out = []
+    maxv = (1 << tobits) - 1
+    for value in data:
+        if value < 0 or value >> frombits:
+            raise ValueError("invalid address")
+        acc = (acc << frombits) | value
+        bits += frombits
+        while bits >= tobits:
+            bits -= tobits
+            out.append((acc >> bits) & maxv)
+    if pad:
+        if bits:
+            out.append((acc << (tobits - bits)) & maxv)
+    elif bits >= frombits or ((acc << (tobits - bits)) & maxv):
+        raise ValueError("invalid address")
+    return out
+
+
+def script_for_address(address):
+    """The scriptPubKey for a bech32/bech32m or base58check address."""
+    text = str(address or "").strip()
+    if not text:
+        raise ValueError("address is required")
+    if text.lower().startswith(("bc1", "tb1", "bcrt1")):
+        _, data, encoding = _bech32_decode(text)
+        if not data:
+            raise ValueError("invalid address")
+        version = data[0]
+        if version > 16:
+            raise ValueError("invalid address")
+        program = bytes(_convertbits(data[1:], 5, 8, False))
+        if version == 0:
+            if encoding != "bech32" or len(program) not in (20, 32):
+                raise ValueError("invalid address")
+            opcode = 0x00
+        else:
+            if encoding != "bech32m" or not (2 <= len(program) <= 40):
+                raise ValueError("invalid address")
+            opcode = 0x50 + version
+        return bytes([opcode, len(program)]) + program
+    num = 0
+    for char in text:
+        index = BASE58_CHARSET.find(char)
+        if index < 0:
+            raise ValueError("invalid address")
+        num = num * 58 + index
+    raw = num.to_bytes((num.bit_length() + 7) // 8, "big") if num else b""
+    raw = b"\x00" * (len(text) - len(text.lstrip("1"))) + raw
+    if len(raw) < 25:
+        raise ValueError("invalid address")
+    payload, checksum = raw[:-4], raw[-4:]
+    if hashlib.sha256(hashlib.sha256(payload).digest()).digest()[:4] != checksum:
+        raise ValueError("invalid address")
+    version, hash160 = payload[0], payload[1:]
+    if len(hash160) != 20:
+        raise ValueError("invalid address")
+    if version in (0x00, 0x6F):
+        return b"\x76\xa9\x14" + hash160 + b"\x88\xac"
+    if version in (0x05, 0xC4):
+        return b"\xa9\x14" + hash160 + b"\x87"
+    raise ValueError("invalid address")
+
+
+def _read_varint(data, pos):
+    if pos >= len(data):
+        raise ValueError("truncated PSBT")
+    first = data[pos]
+    pos += 1
+    if first < 0xFD:
+        return first, pos
+    size = 2 if first == 0xFD else 4 if first == 0xFE else 8
+    if pos + size > len(data):
+        raise ValueError("truncated PSBT")
+    return int.from_bytes(data[pos:pos + size], "little"), pos + size
+
+
+def _read_map(data, pos):
+    entries = {}
+    while True:
+        key_len, pos = _read_varint(data, pos)
+        if key_len == 0:
+            return entries, pos
+        if pos + key_len > len(data):
+            raise ValueError("truncated PSBT")
+        key = data[pos:pos + key_len]
+        pos += key_len
+        value_len, pos = _read_varint(data, pos)
+        if pos + value_len > len(data):
+            raise ValueError("truncated PSBT")
+        entries[key] = data[pos:pos + value_len]
+        pos += value_len
+
+
+def _parse_unsigned_tx(data):
+    pos = 0
+    if len(data) < 4:
+        raise ValueError("truncated transaction")
+    version = int.from_bytes(data[pos:pos + 4], "little")
+    pos += 4
+    count, pos = _read_varint(data, pos)
+    inputs = []
+    for _ in range(count):
+        if pos + 36 > len(data):
+            raise ValueError("truncated transaction")
+        txid = data[pos:pos + 32][::-1].hex()
+        pos += 32
+        vout = int.from_bytes(data[pos:pos + 4], "little")
+        pos += 4
+        script_len, pos = _read_varint(data, pos)
+        if pos + script_len > len(data):
+            raise ValueError("truncated transaction")
+        pos += script_len
+        if pos + 4 > len(data):
+            raise ValueError("truncated transaction")
+        pos += 4
+        inputs.append({"txid": txid, "vout": vout})
+    out_count, pos = _read_varint(data, pos)
+    outputs = []
+    for _ in range(out_count):
+        if pos + 8 > len(data):
+            raise ValueError("truncated transaction")
+        value = int.from_bytes(data[pos:pos + 8], "little")
+        pos += 8
+        script_len, pos = _read_varint(data, pos)
+        if pos + script_len > len(data):
+            raise ValueError("truncated transaction")
+        outputs.append({"value": value, "script": data[pos:pos + script_len]})
+        pos += script_len
+    if pos + 4 > len(data):
+        raise ValueError("truncated transaction")
+    pos += 4
+    if pos != len(data):
+        raise ValueError("invalid transaction")
+    return {"version": version, "inputs": inputs, "outputs": outputs, "input_count": count, "output_count": out_count}
+
+
+def _parse_psbt(raw):
+    if not raw.startswith(b"psbt\xff"):
+        raise ValueError("invalid PSBT")
+    pos = 5
+    global_map, pos = _read_map(raw, pos)
+    unsigned = global_map.get(b"\x00")
+    if unsigned is None:
+        raise ValueError("invalid PSBT")
+    tx = _parse_unsigned_tx(unsigned)
+    input_maps = []
+    for _ in range(tx["input_count"]):
+        entry, pos = _read_map(raw, pos)
+        input_maps.append(entry)
+    output_maps = []
+    for _ in range(tx["output_count"]):
+        entry, pos = _read_map(raw, pos)
+        output_maps.append(entry)
+    if pos != len(raw):
+        raise ValueError("invalid PSBT")
+    tx["input_maps"] = input_maps
+    tx["output_maps"] = output_maps
+    return tx
+
+
+def _parse_witness_utxo(value):
+    if len(value) < 8:
+        raise ValueError("invalid PSBT")
+    amount = int.from_bytes(value[:8], "little")
+    script_len, pos = _read_varint(value, 8)
+    if pos + script_len != len(value):
+        raise ValueError("invalid PSBT")
+    return amount, value[pos:pos + script_len]
+
+
+def _decode_psbt(value):
+    text = str(value or "").strip()
+    if not text:
+        raise ValueError("a signed sale PSBT is required")
+    if len(text) % 2 == 0 and HEX.fullmatch(text):
+        return bytes.fromhex(text)
+    try:
+        return base64.b64decode(text, validate=True)
+    except Exception as error:
+        raise ValueError("invalid PSBT encoding") from error
+
+
+def validate_sell_psbt(psbt, address, price, satpoint, inscription_id):
+    """Check the seller's sale PSBT commits to the satpoint, the seller and the
+    price. Returns the input amount and the parsed satpoint."""
+    match = re.fullmatch(r"([0-9a-fA-F]{64}):([0-9]+):([0-9]+)", satpoint)
+    if not match:
+        raise ValueError("a signed PSBT needs a satpoint (txid:vout:offset)")
+    sat_txid = match.group(1).lower()
+    sat_vout = int(match.group(2))
+    sat_offset = int(match.group(3))
+    tx = _parse_psbt(_decode_psbt(psbt))
+    if tx["input_count"] != 1 or tx["output_count"] != 1:
+        raise ValueError("the sale PSBT must have exactly one input and one output")
+    txin = tx["inputs"][0]
+    if txin["txid"].lower() != sat_txid or txin["vout"] != sat_vout:
+        raise ValueError("the PSBT input does not match the satpoint")
+    input_map = tx["input_maps"][0]
+    witness = input_map.get(b"\x01")
+    if witness is None:
+        raise ValueError("the PSBT input has no witness UTXO")
+    amount, script = _parse_witness_utxo(witness)
+    expected = script_for_address(address)
+    if script != expected:
+        raise ValueError("the PSBT input is not held by the seller address")
+    if amount <= 0:
+        raise ValueError("the PSBT input has no value")
+    if sat_offset >= amount:
+        raise ValueError("the satpoint offset is outside the input")
+    output = tx["outputs"][0]
+    if output["script"] != expected:
+        raise ValueError("the PSBT output does not pay the seller address")
+    if output["value"] != amount + price:
+        raise ValueError("the PSBT output must pay the price plus the postage")
+    sighash = input_map.get(b"\x03")
+    if sighash is None or len(sighash) != 4 or int.from_bytes(sighash, "little") != SIGHASH_SINGLE_ANYONECANPAY:
+        raise ValueError("the PSBT input must use SIGHASH_SINGLE|ANYONECANPAY")
+    if not any(key[0] in (0x02, 0x07, 0x08, 0x13) for key in input_map):
+        raise ValueError("the PSBT input is not signed")
+    return amount, (sat_txid, sat_vout, sat_offset)
+
+
+def check_inscription_utxo(inscription_id, address, satpoint, amount):
+    """Confirm through the UniSat proxy that the inscription is still at the
+    satpoint, held by the seller, and alone in its UTXO."""
+    sat_txid, sat_vout, sat_offset = satpoint
+    url = f"{UNISAT_PROXY}/api/unisat/v1/indexer/inscription/info/{urllib.parse.quote(inscription_id)}"
+    try:
+        data = http_json(url, timeout=20)
+    except Exception as error:
+        raise RuntimeError(f"could not verify the inscription: {error}") from error
+    if data.get("code") != 0 or not isinstance(data.get("data"), dict):
+        raise RuntimeError("could not verify the inscription")
+    utxo = data["data"].get("utxo") or {}
+    if utxo.get("isSpent"):
+        raise ValueError("the inscription is spent")
+    vout = utxo.get("vout")
+    if str(utxo.get("txid") or "").lower() != sat_txid or vout is None or int(vout) != sat_vout:
+        raise ValueError("the satpoint does not match the inscription's current output")
+    if str(utxo.get("address") or "") != address:
+        raise ValueError("the inscription is not held by the seller address")
+    if int(utxo.get("satoshi") or 0) != amount:
+        raise ValueError("the PSBT input value does not match the inscription's output")
+    inscriptions = utxo.get("inscriptions") or []
+    count = int(utxo.get("inscriptionsCount") or len(inscriptions))
+    if count > 1 or len(inscriptions) > 1:
+        raise ValueError("the UTXO carries more than one inscription")
+    if count != 1 or len(inscriptions) != 1:
+        raise ValueError("the inscription was not found in the UTXO")
+    item = inscriptions[0]
+    if str(item.get("inscriptionId") or "") != inscription_id:
+        raise ValueError("the UTXO does not carry this inscription")
+    if int(item.get("offset") or 0) != sat_offset:
+        raise ValueError("the satpoint offset does not match the inscription")
+    return True
+
+
 def handle_list(body):
     kind = kind_of(body)
     height = body.get("height")
@@ -624,7 +940,9 @@ def handle_list(body):
         return 400, "address is required"
     if not fresh(timestamp):
         return 400, "the signature is missing or too old"
-    if psbt and not re.fullmatch(r"[0-9a-fA-F]{64}:[0-9]+:[0-9]+", satpoint):
+    if not psbt:
+        return 400, "a signed sale PSBT is required"
+    if not re.fullmatch(r"[0-9a-fA-F]{64}:[0-9]+:[0-9]+", satpoint):
         return 400, "a signed PSBT needs a satpoint (txid:vout:offset)"
     if kind == "bitmap":
         inscription = str(body.get("id") or "")
@@ -650,8 +968,20 @@ def handle_list(body):
         if str(seal.get("address") or "") != address:
             return 400, "the connected address is not the holder of this seal"
         listing_id = seal.get("id") or ""
+        if not listing_id:
+            return 400, "the seal has no inscription id"
     if not verify(address, list_message(kind, height, price, timestamp), signature):
         return 400, "the signature did not verify"
+    try:
+        amount, parsed_satpoint = validate_sell_psbt(psbt, address, price, satpoint, listing_id)
+    except ValueError as error:
+        return 400, str(error)
+    try:
+        check_inscription_utxo(listing_id, address, parsed_satpoint, amount)
+    except ValueError as error:
+        return 400, str(error)
+    except RuntimeError as error:
+        return 503, str(error)
     with LOCK:
         rows = [
             item for item in load_listings()
