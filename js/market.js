@@ -5,7 +5,7 @@
 import { bitmapSvg, bitmapLayout, logTxSize } from "./bitmap.js?v=7";
 import { glyphSvg } from "./glyph.js?v=11";
 import { allWallets, availableWallets, clearConnection, connectWallet, disconnectWallet, getAddresses, isMobileDevice, loadConnection, saveConnection, signMessage, signPsbt } from "./wallet.js?v=24";
-import { listingKind, listingKey, loadListings, loadBtcPrice, usdForSats, postJson, listMessage, cancelMessage } from "./market-lib.js?v=5";
+import { listingKind, listingKey, loadListings, loadBtcPrice, usdForSats, postJson, listMessage, cancelMessage, loadHistory, addHistory } from "./market-lib.js?v=6";
 import { buildSellPsbt, buildBuyPsbt, finalizeBuyPsbt, buildSplitPsbt, finalizePsbt, sellPsbtTapInternalKey, buildBatchBuyPsbt, finalizeBatchBuyPsbt } from "./sale.js?v=8";
 import { SPECIAL_FILTERS, SHAPE_FILTERS, SHAPE_BY_KEY, CANONICAL_SHAPES, shapeOf, shapeMatches, shapeIcon, specialLabel, rings } from "./filters.js?v=1";
 
@@ -112,7 +112,7 @@ let yourBitmapsError = "";
 let yourFilter = "all";
 let yourPage = 1;
 const YOUR_PAGE_SIZE = 10;
-const YOUR_FILTER_LABELS = { all: "All", pairs: "Pairs", bitmaps: "Bitmap only", seals: "Seal only", sale: "For sale" };
+const YOUR_FILTER_LABELS = { all: "All", pairs: "Pairs", bitmaps: "Bitmap only", seals: "Seal only", sale: "For sale", history: "History" };
 let marketBitmaps = new Map(); // height -> { okx, satflow, unisat, ow, at }
 let marketBitmapsLoading = false;
 let marketBitmapsPromise = Promise.resolve();
@@ -220,7 +220,7 @@ function sealByHeight(height) {
 function sealCard(seal, block, extra = "") {
   const inscription = `https://ordinals.com/inscription/${encodeURIComponent(seal.id)}`;
   return `
-    <article class="seal" data-height="${block.height}">
+    <article class="seal" data-height="${block.height}" data-kind="seal">
       ${glyphImage(block)}
       <div>
         <span>${block.height}.seal</span>
@@ -241,7 +241,7 @@ function bitmapCard(listing, extra = "") {
   const id = String(listing.id || "");
   const inscription = `https://ordinals.com/inscription/${encodeURIComponent(id)}`;
   return `
-    <article class="seal" data-height="${height}">
+    <article class="seal" data-height="${height}" data-kind="bitmap">
       ${picture}
       <div>
         <span>${height}.bitmap</span>
@@ -253,8 +253,10 @@ function bitmapCard(listing, extra = "") {
   `;
 }
 
+const locallySold = new Set(); // "kind:height" keys bought in this session
+
 function activeListings() {
-  return listings.filter((entry) => entry && entry.status !== "sold" && entry.status !== "cancelled");
+  return listings.filter((entry) => entry && entry.status !== "sold" && entry.status !== "cancelled" && !locallySold.has(listingKey(listingKind(entry), entry.height)));
 }
 
 function updateBatchButton() {
@@ -1071,20 +1073,27 @@ function myActiveListings(addresses) {
   return activeListings().filter((listing) => addresses.has(sellerOf(listing)));
 }
 
-function saleEntry(listing) {
-  const kind = listingKind(listing);
-  const height = Number(listing.height);
-  let picture;
+function assetPicture(kind, height) {
   if (kind === "seal") {
     const seal = sealByHeight(height);
     const block = seal ? storedBlock(seal) : null;
-    picture = block ? glyphImage(block) : `<span class="wb-empty">no seal</span>`;
-  } else {
-    if (!bitmapSvgCache.has(height)) scheduleBitmap(height);
-    picture = bitmapSvgCache.has(height)
-      ? dataImage(bitmapSvgCache.get(height), `${height}.bitmap.svg`)
-      : bitmapGlyph(height);
+    return block ? glyphImage(block) : `<span class="wb-empty">no seal</span>`;
   }
+  if (!bitmapSvgCache.has(height)) scheduleBitmap(height);
+  return bitmapSvgCache.has(height)
+    ? dataImage(bitmapSvgCache.get(height), `${height}.bitmap.svg`)
+    : bitmapGlyph(height);
+}
+
+function mempoolTxUrl(entry) {
+  const base = entry.network === "testnet3" ? "https://mempool.space/testnet" : entry.network === "signet" ? "https://mempool.space/signet" : "https://mempool.space";
+  return `${base}/tx/${encodeURIComponent(entry.txid || "")}`;
+}
+
+function saleEntry(listing) {
+  const kind = listingKind(listing);
+  const height = Number(listing.height);
+  const picture = assetPicture(kind, height);
   const badge = listing.psbt ? "" : `<span class="pair-badge">Needs relist</span>`;
   const editAttr = kind === "seal" ? `data-list-seal="${height}"` : `data-list-bitmap="${height}"`;
   const editLabel = listing.psbt ? "Edit price" : "Relist";
@@ -1103,6 +1112,54 @@ function saleEntry(listing) {
       </div>
     </div>
   </article>`;
+}
+
+function historyEntry(entry) {
+  const kind = entry.kind === "bitmap" ? "bitmap" : "seal";
+  const height = Number(entry.height);
+  const picture = assetPicture(kind, height);
+  const txUrl = mempoolTxUrl(entry);
+  const date = entry.at ? new Date(Number(entry.at) * 1000).toLocaleString() : "";
+  const inscription = entry.id
+    ? `<a class="list-link" href="https://ordinals.com/inscription/${encodeURIComponent(entry.id)}" target="_blank" rel="noopener noreferrer">Inscription</a>`
+    : "";
+  return `<article class="wallet-block" data-height="${height}">
+    <div class="wb-head"><span class="wb-height">${height}.${kind}</span><span class="pair-badge">Bought</span></div>
+    <div class="wb-pair">
+      <div class="wb-col">
+        <div class="wb-slot ${kind === "seal" ? "wb-seal" : "wb-bitmap"} held">${picture}<span class="wb-label">${height}.${kind}</span></div>
+      </div>
+      <div class="wb-col">
+        <div class="wb-actions">
+          <b>${btcLabel(entry.price)}</b>
+          <a class="list-link" href="${txUrl}" target="_blank" rel="noopener noreferrer">Tx</a>
+          ${inscription}
+        </div>
+        <span class="wb-label">${escapeText(date)}</span>
+      </div>
+    </div>
+  </article>`;
+}
+
+function markSold(listing, txid) {
+  const kind = listingKind(listing);
+  const height = Number(listing.height);
+  const key = listingKey(kind, height);
+  locallySold.add(key);
+  const card = marketMade.querySelector(`[data-kind="${kind}"][data-height="${height}"]`);
+  if (card) {
+    card.classList.add("sold");
+    const buyButton = card.querySelector("[data-buy]");
+    if (buyButton) {
+      buyButton.disabled = true;
+      buyButton.textContent = "Sold";
+    }
+  }
+  listing.status = "sold";
+  listing.soldAt = Math.floor(Date.now() / 1000);
+  listing.soldTxid = txid;
+  selectedListings.delete(key);
+  updateBatchButton();
 }
 
 async function cancelListing(kind, height, button) {
@@ -1131,9 +1188,9 @@ async function cancelListing(kind, height, button) {
   }
 }
 
-function updateYourFilters(allCount, pairs, bitmapOnly, sealOnly, saleCount) {
+function updateYourFilters(allCount, pairs, bitmapOnly, sealOnly, saleCount, historyCount) {
   if (!yourFilters) return;
-  const counts = { all: allCount, pairs, bitmaps: bitmapOnly, seals: sealOnly, sale: saleCount };
+  const counts = { all: allCount, pairs, bitmaps: bitmapOnly, seals: sealOnly, sale: saleCount, history: historyCount };
   for (const button of yourFilters.querySelectorAll("[data-your-filter]")) {
     const kind = button.dataset.yourFilter;
     button.textContent = `${YOUR_FILTER_LABELS[kind] || kind} (${counts[kind] || 0})`;
@@ -1305,6 +1362,7 @@ function renderWallet() {
   if (!connected) return;
   const addresses = new Set(connected.accounts);
   const myListings = myActiveListings(addresses);
+  const myHistory = loadHistory().filter((entry) => addresses.has(entry.address) || addresses.has(entry.paymentAddress));
   const heights = new Set();
   for (const seal of seals) {
     if (addresses.has(seal.address)) heights.add(Number(seal.height));
@@ -1322,7 +1380,7 @@ function renderWallet() {
   const pairs = states.filter((s) => s.pair).length;
   const bitmapOnly = states.filter((s) => s.holdsBitmap && !s.holdsSeal).length;
   const sealOnly = states.filter((s) => s.holdsSeal && !s.holdsBitmap).length;
-  updateYourFilters(all.length, pairs, bitmapOnly, sealOnly, myListings.length);
+  updateYourFilters(all.length, pairs, bitmapOnly, sealOnly, myListings.length, myHistory.length);
   const list = states.filter((s) => {
     if (yourFilter === "pairs") return s.pair;
     if (yourFilter === "bitmaps") return s.holdsBitmap && !s.holdsSeal;
@@ -1355,6 +1413,22 @@ function renderWallet() {
     yourStatus.className = "result";
     yourStatus.textContent = `${myListings.length} listing${myListings.length === 1 ? "" : "s"} for sale.`;
     yourWallet.innerHTML = myListings.map(saleEntry).join("");
+    yourPages.hidden = true;
+    yourPages.innerHTML = "";
+    return;
+  }
+  if (yourFilter === "history") {
+    if (!myHistory.length) {
+      yourStatus.className = "result";
+      yourStatus.textContent = "No purchases for this wallet.";
+      yourWallet.innerHTML = "";
+      yourPages.hidden = true;
+      yourPages.innerHTML = "";
+      return;
+    }
+    yourStatus.className = "result";
+    yourStatus.textContent = `${myHistory.length} purchase${myHistory.length === 1 ? "" : "s"}.`;
+    yourWallet.innerHTML = myHistory.map(historyEntry).join("");
     yourPages.hidden = true;
     yourPages.innerHTML = "";
     return;
@@ -1666,9 +1740,23 @@ async function doBuy(kind, height, button) {
     setStatus("result", "Broadcasting…");
     await mod.broadcast(hex, network);
     if (isTestnetMode()) await postListing("/api/cancel", { kind, height });
+    else { try { await postJson("/api/refresh", {}); } catch {} }
+    addHistory([{
+      kind,
+      height: Number(height),
+      id: listing.id || "",
+      price: Number(listing.price),
+      seller: sellerOf(listing),
+      address: buyerTokenReceiveAddress,
+      paymentAddress: buyerAddress,
+      txid,
+      network,
+      at: Math.floor(Date.now() / 1000),
+    }]);
+    markSold(listing, txid);
     setStatus("result", `Bought ${height}.${kind}. Tx ${txid}`);
     button.textContent = "Bought";
-    await reloadListings();
+    setTimeout(() => { reloadListings(); }, 1800);
   } catch (error) {
     setStatus("result bad", `Could not buy: ${error.message}`);
     button.disabled = false;
@@ -1758,12 +1846,27 @@ async function doBatchBuy(button) {
     await mod.broadcast(hex, network);
     if (isTestnetMode()) {
       for (const listing of listings) await postListing("/api/cancel", { kind: listingKind(listing), height: listing.height });
+    } else {
+      try { await postJson("/api/refresh", {}); } catch {}
     }
+    addHistory(listings.map((listing) => ({
+      kind: listingKind(listing),
+      height: Number(listing.height),
+      id: listing.id || "",
+      price: Number(listing.price),
+      seller: sellerOf(listing),
+      address: buyerTokenReceiveAddress,
+      paymentAddress: buyerAddress,
+      txid,
+      network,
+      at: Math.floor(Date.now() / 1000),
+    })));
+    for (const listing of listings) markSold(listing, txid);
     setStatus("result", `Bought ${n} inscription${n === 1 ? "" : "s"}. Tx ${txid}`);
     button.textContent = "Bought";
     selectedListings.clear();
     updateBatchButton();
-    await reloadListings();
+    setTimeout(() => { reloadListings(); }, 1800);
   } catch (error) {
     setStatus("result bad", `Could not buy: ${error.message}`);
     button.disabled = false;

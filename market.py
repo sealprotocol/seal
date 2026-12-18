@@ -1075,6 +1075,16 @@ def handle_list(body):
     return 200, {"ok": True, "kind": kind, "height": height, "price": price}
 
 
+def handle_refresh():
+    """Re-check active listings now (called by the buyer right after a
+    purchase) so the listing is marked sold without waiting for the timer."""
+    try:
+        check_listings()
+        return 200, {"ok": True}
+    except Exception as error:
+        return 500, str(error)
+
+
 def handle_cancel(body):
     kind = kind_of(body)
     height = body.get("height")
@@ -1178,6 +1188,8 @@ class Handler(BaseHTTPRequestHandler):
             status, result = handle_list(body)
         elif self.path == "/api/cancel":
             status, result = handle_cancel(body)
+        elif self.path == "/api/refresh":
+            status, result = handle_refresh()
         elif self.path == "/api/bitmaps/verify":
             status, result = handle_bitmaps_verify(body)
         elif self.path == "/api/markets/bitmaps":

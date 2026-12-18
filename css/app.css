@@ -700,6 +700,44 @@ button.chip.on {
 .seal a:hover { color: var(--orange); }
 .seal.hit { border-color: var(--orange); }
 
+/* Sold: the card dims and a SOLD stamp lands on it, then it leaves the list. */
+.seal.sold {
+  position: relative;
+  overflow: hidden;
+  opacity: 0.55;
+  filter: grayscale(0.35);
+  animation: sold-glow 1.2s ease-out;
+}
+.seal.sold::after {
+  content: "SOLD";
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-family: var(--mono);
+  font-size: 22px;
+  font-weight: 700;
+  letter-spacing: 0.18em;
+  color: var(--orange);
+  background: rgba(0, 0, 0, 0.35);
+  border: 2px solid var(--orange);
+  transform: rotate(-8deg) scale(0.6);
+  opacity: 0;
+  animation: sold-stamp 0.6s cubic-bezier(0.2, 1.4, 0.4, 1) forwards;
+  pointer-events: none;
+}
+@keyframes sold-stamp {
+  0% { opacity: 0; transform: rotate(-8deg) scale(1.6); }
+  60% { opacity: 1; transform: rotate(-8deg) scale(0.92); }
+  100% { opacity: 1; transform: rotate(-8deg) scale(1); }
+}
+@keyframes sold-glow {
+  0% { box-shadow: 0 0 0 0 rgba(247, 147, 26, 0.7); }
+  100% { box-shadow: 0 0 0 18px rgba(247, 147, 26, 0); }
+}
+
+
 /* Pair complete: the "all together" effect on a seal whose first bitmap sits on
    the same address. Aurora border, soft glow, shine sweep, animated rings
    (inline SVG), 3D tilt, and a pulsing badge. */

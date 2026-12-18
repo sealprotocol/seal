@@ -93,6 +93,33 @@ export function listingLabel(listing) {
   return listing ? `Listed · ${Number(listing.price).toLocaleString("en-US", { useGrouping: false })} sats` : "List";
 }
 
+// Per-wallet purchase history, kept in localStorage. Entries carry the buyer's
+// ordinals and payment addresses so the wallet drawer can filter by the
+// connected wallet. Local to this browser; the chain remains the source of
+// truth.
+const HISTORY_KEY = "seal.history";
+
+export function loadHistory() {
+  try {
+    const raw = localStorage.getItem(HISTORY_KEY);
+    const list = raw ? JSON.parse(raw) : [];
+    return Array.isArray(list) ? list : [];
+  } catch {
+    return [];
+  }
+}
+
+export function addHistory(entries) {
+  if (!Array.isArray(entries) || !entries.length) return;
+  try {
+    const list = loadHistory();
+    const next = [...entries, ...list].slice(0, 200);
+    localStorage.setItem(HISTORY_KEY, JSON.stringify(next));
+  } catch {
+    // Storage may be unavailable (private mode); the history just won't persist.
+  }
+}
+
 // Read listings.json and return a Map<height, listing> of the active listings.
 // A listing is dropped when it is sold or cancelled. A missing file is not an
 // error: nothing is for sale until the file says so.
