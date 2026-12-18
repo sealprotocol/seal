@@ -257,8 +257,26 @@ function base64ToHex(b64) {
   return hex;
 }
 
+// On mobile, the wallet whose in-app browser we are in is the one that
+// injected the provider. OKX also injects a UniSat-compatible provider, so
+// both globals can be present; prefer the host wallet instead of showing a
+// picker.
+function hostWallet() {
+  if (!isMobileDevice()) return "";
+  const ua = navigator.userAgent || "";
+  if (/OKX|OKApp|okxwallet/i.test(ua)) return "okx";
+  if (/UniSat/i.test(ua)) return "unisat";
+  if (/Xverse/i.test(ua)) return "xverse";
+  if (/TAP/i.test(ua)) return "tap";
+  if (typeof window.okxwallet !== "undefined") return "okx";
+  if (typeof window.XverseProviders !== "undefined") return "xverse";
+  if (typeof window.unisat !== "undefined") return "unisat";
+  if (typeof window.tapprotocol !== "undefined") return "tap";
+  return "";
+}
+
 export function availableWallets() {
-  return PROVIDERS.filter((provider) => {
+  const list = PROVIDERS.filter((provider) => {
     // TAP Wallet's mobile sign screen is not usable for this flow; show it
     // only on desktop (mobile tests use UniSat).
     if (provider.id === "tap" && isMobileDevice()) return false;
@@ -268,6 +286,12 @@ export function availableWallets() {
       return false;
     }
   });
+  const host = hostWallet();
+  if (host) {
+    const match = list.find((provider) => provider.id === host);
+    if (match) return [match];
+  }
+  return list;
 }
 
 // All four wallets, regardless of whether a provider is injected. Used for the
