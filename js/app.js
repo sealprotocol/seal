@@ -2658,7 +2658,7 @@ let connected = null; // { id, name, accounts }
 let yourPage = 1;
 let yourFilter = "all";
 let yourSelectable = []; // bitmap-only heights, for "Select all"
-const YOUR_FILTER_LABELS = { all: "All", pairs: "Pairs", bitmaps: "Bitmap only", seals: "Seal only" };
+const YOUR_FILTER_LABELS = { all: "All", pairs: "Pairs", bitmaps: "Bitmap only", seals: "Seal only", sale: "For sale" };
 const YOUR_PAGE_SIZE = 10;
 
 // Market: listings from listings.json, keyed by kind and height (a seal and a
@@ -2748,9 +2748,76 @@ function yourSeals() {
 
 // One card per block the wallet touches: the seal and the bitmap side by side.
 // A block appears if the wallet holds its seal, its bitmap, or both.
-function updateYourFilters(allCount, pairs, bitmapOnly, sealOnly) {
+function myActiveListings(addresses) {
+  return [...listingsByKey.values()].filter((listing) => {
+    if (!listing || listing.status === "sold" || listing.status === "cancelled") return false;
+    const seller = listing.seller || listing.address || "";
+    return addresses.has(seller);
+  });
+}
+
+function saleEntry(listing) {
+  const kind = listing.kind === "bitmap" ? "bitmap" : "seal";
+  const height = Number(listing.height);
+  let picture;
+  if (kind === "seal") {
+    const item = made.find((entry) => entry.height === height);
+    picture = item?.block ? glyphImage(item.block) : `<span class="wb-empty">no seal</span>`;
+  } else {
+    if (!bitmapSvgByHeight.has(height)) scheduleBitmapSvg(height);
+    picture = bitmapSvgByHeight.has(height)
+      ? dataImage(bitmapSvgByHeight.get(height), `${height}.bitmap.svg`)
+      : bitmapGlyph(height);
+  }
+  const badge = listing.psbt ? "" : `<span class="pair-badge">Needs relist</span>`;
+  const editAttr = kind === "seal" ? `data-list="${height}"` : `data-list-bitmap="${height}"`;
+  const editLabel = listing.psbt ? "Edit price" : "Relist";
+  return `<article class="wallet-block" data-height="${height}">
+    <div class="wb-head"><span class="wb-height">${height}.${kind}</span>${badge}</div>
+    <div class="wb-pair">
+      <div class="wb-col">
+        <div class="wb-slot ${kind === "seal" ? "wb-seal" : "wb-bitmap"} held">${picture}<span class="wb-label">${height}.${kind}</span></div>
+      </div>
+      <div class="wb-col">
+        <div class="wb-actions">
+          <b>${btcLabel(listing.price)}</b>
+          <button type="button" class="list-link" ${editAttr}>${editLabel}</button>
+          <button type="button" class="list-link" data-cancel-listing="${kind}:${height}">Cancel</button>
+        </div>
+      </div>
+    </div>
+  </article>`;
+}
+
+async function cancelListing(kind, height, button) {
+  if (!connected) return;
+  const label = button.textContent;
+  button.disabled = true;
+  button.textContent = "Signing…";
+  yourStatus.className = "result";
+  yourStatus.textContent = "Waiting for the wallet…";
+  try {
+    const addrs = await getAddresses(connected.id);
+    const address = addrs?.ordinals?.address || connected.accounts[0] || "";
+    const timestamp = Math.floor(Date.now() / 1000);
+    const signature = await signMessage(connected.id, address, cancelMessage(kind, height, timestamp));
+    button.textContent = "Saving…";
+    await postJson("/api/cancel", { kind, height, address, timestamp, signature });
+    await reloadListings();
+    renderYourWallet();
+    yourStatus.className = "result";
+    yourStatus.textContent = `Cancelled ${height}.${kind}.`;
+  } catch (error) {
+    yourStatus.className = "result bad";
+    yourStatus.textContent = `Could not cancel: ${error.message}`;
+    button.disabled = false;
+    button.textContent = label;
+  }
+}
+
+function updateYourFilters(allCount, pairs, bitmapOnly, sealOnly, saleCount) {
   if (!yourFilters) return;
-  const counts = { all: allCount, pairs, bitmaps: bitmapOnly, seals: sealOnly };
+  const counts = { all: allCount, pairs, bitmaps: bitmapOnly, seals: sealOnly, sale: saleCount };
   for (const button of yourFilters.querySelectorAll("[data-your-filter]")) {
     const kind = button.dataset.yourFilter;
     button.textContent = `${YOUR_FILTER_LABELS[kind] || kind} (${counts[kind] || 0})`;
@@ -2764,6 +2831,7 @@ function renderYourWallet() {
   renderTray();
   if (!connected) return;
   const addresses = new Set(connected.accounts);
+  const myListings = myActiveListings(addresses);
   const mine = yourSeals();
   const heights = new Set();
   for (const item of mine) heights.add(item.height);
@@ -2783,7 +2851,7 @@ function renderYourWallet() {
   const bitmapOnly = states.filter((s) => s.holdsBitmap && !s.holdsSeal).length;
   const sealOnly = states.filter((s) => s.holdsSeal && !s.holdsBitmap).length;
   yourSelectable = states.filter((s) => s.holdsBitmap && !s.holdsSeal).map((s) => s.height);
-  updateYourFilters(all.length, pairs, bitmapOnly, sealOnly);
+  updateYourFilters(all.length, pairs, bitmapOnly, sealOnly, myListings.length);
   if (yourSelectAll) {
     const show = yourFilter === "bitmaps" && yourSelectable.length > 0;
     yourSelectAll.hidden = !show;
@@ -2804,6 +2872,27 @@ function renderYourWallet() {
   const held = parts.length ? parts.join(" · ") : "nothing yet";
   walletAddress.textContent = `${who} · ${held}`;
   yourCopy.innerHTML = `<span class="connected">Connected</span> ${escapeText(who)} — ${held}. Each block shows its seal and its bitmap side by side.`;
+  if (yourFilter === "sale") {
+    if (!myListings.length) {
+      yourStatus.className = "result";
+      yourStatus.textContent = "No listings for this wallet.";
+      yourWallet.innerHTML = "";
+      yourPages.hidden = true;
+      yourPages.innerHTML = "";
+      return;
+    }
+    myListings.sort((a, b) => {
+      const ka = a.kind === "bitmap" ? 1 : 0;
+      const kb = b.kind === "bitmap" ? 1 : 0;
+      return ka - kb || Number(a.height) - Number(b.height);
+    });
+    yourStatus.className = "result";
+    yourStatus.textContent = `${myListings.length} listing${myListings.length === 1 ? "" : "s"} for sale.`;
+    yourWallet.innerHTML = myListings.map(saleEntry).join("");
+    yourPages.hidden = true;
+    yourPages.innerHTML = "";
+    return;
+  }
   if (madeState !== "ready") {
     yourStatus.className = "result";
     yourStatus.textContent = madeState === "failed" ? "Could not read the seal list." : "Reading the list…";
@@ -4774,6 +4863,12 @@ walletDrawerCopy?.addEventListener("click", async () => {
 });
 
 yourWallet.addEventListener("click", (event) => {
+  const cancelButton = event.target.closest("[data-cancel-listing]");
+  if (cancelButton) {
+    const [kind, height] = cancelButton.dataset.cancelListing.split(":");
+    cancelListing(kind, Number(height), cancelButton);
+    return;
+  }
   const pairInfoButton = event.target.closest("[data-pair-info]");
   if (pairInfoButton) {
     openMeltTeaser(Number(pairInfoButton.dataset.pairInfo));

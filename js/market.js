@@ -112,7 +112,7 @@ let yourBitmapsError = "";
 let yourFilter = "all";
 let yourPage = 1;
 const YOUR_PAGE_SIZE = 10;
-const YOUR_FILTER_LABELS = { all: "All", pairs: "Pairs", bitmaps: "Bitmap only", seals: "Seal only" };
+const YOUR_FILTER_LABELS = { all: "All", pairs: "Pairs", bitmaps: "Bitmap only", seals: "Seal only", sale: "For sale" };
 let marketBitmaps = new Map(); // height -> { okx, satflow, unisat, ow, at }
 let marketBitmapsLoading = false;
 let marketBitmapsPromise = Promise.resolve();
@@ -1067,9 +1067,73 @@ function scrollWalletDrawerTop() {
   if (body) body.scrollTop = 0;
 }
 
-function updateYourFilters(allCount, pairs, bitmapOnly, sealOnly) {
+function myActiveListings(addresses) {
+  return activeListings().filter((listing) => addresses.has(sellerOf(listing)));
+}
+
+function saleEntry(listing) {
+  const kind = listingKind(listing);
+  const height = Number(listing.height);
+  let picture;
+  if (kind === "seal") {
+    const seal = sealByHeight(height);
+    const block = seal ? storedBlock(seal) : null;
+    picture = block ? glyphImage(block) : `<span class="wb-empty">no seal</span>`;
+  } else {
+    if (!bitmapSvgCache.has(height)) scheduleBitmap(height);
+    picture = bitmapSvgCache.has(height)
+      ? dataImage(bitmapSvgCache.get(height), `${height}.bitmap.svg`)
+      : bitmapGlyph(height);
+  }
+  const badge = listing.psbt ? "" : `<span class="pair-badge">Needs relist</span>`;
+  const editAttr = kind === "seal" ? `data-list-seal="${height}"` : `data-list-bitmap="${height}"`;
+  const editLabel = listing.psbt ? "Edit price" : "Relist";
+  return `<article class="wallet-block" data-height="${height}">
+    <div class="wb-head"><span class="wb-height">${height}.${kind}</span>${badge}</div>
+    <div class="wb-pair">
+      <div class="wb-col">
+        <div class="wb-slot ${kind === "seal" ? "wb-seal" : "wb-bitmap"} held">${picture}<span class="wb-label">${height}.${kind}</span></div>
+      </div>
+      <div class="wb-col">
+        <div class="wb-actions">
+          <b>${btcLabel(listing.price)}</b>
+          <button type="button" class="list-link" ${editAttr}>${editLabel}</button>
+          <button type="button" class="list-link" data-cancel-listing="${kind}:${height}">Cancel</button>
+        </div>
+      </div>
+    </div>
+  </article>`;
+}
+
+async function cancelListing(kind, height, button) {
+  if (!connected) return;
+  const label = button.textContent;
+  button.disabled = true;
+  button.textContent = "Signing…";
+  yourStatus.className = "result";
+  yourStatus.textContent = "Waiting for the wallet…";
+  try {
+    const addrs = await getAddresses(connected.id);
+    const address = addrs?.ordinals?.address || connected.accounts[0] || "";
+    const timestamp = Math.floor(Date.now() / 1000);
+    const signature = await signMessage(connected.id, address, cancelMessage(kind, height, timestamp));
+    button.textContent = "Saving…";
+    await postJson("/api/cancel", { kind, height, address, timestamp, signature });
+    await reloadListings();
+    renderWallet();
+    yourStatus.className = "result";
+    yourStatus.textContent = `Cancelled ${height}.${kind}.`;
+  } catch (error) {
+    yourStatus.className = "result bad";
+    yourStatus.textContent = `Could not cancel: ${error.message}`;
+    button.disabled = false;
+    button.textContent = label;
+  }
+}
+
+function updateYourFilters(allCount, pairs, bitmapOnly, sealOnly, saleCount) {
   if (!yourFilters) return;
-  const counts = { all: allCount, pairs, bitmaps: bitmapOnly, seals: sealOnly };
+  const counts = { all: allCount, pairs, bitmaps: bitmapOnly, seals: sealOnly, sale: saleCount };
   for (const button of yourFilters.querySelectorAll("[data-your-filter]")) {
     const kind = button.dataset.yourFilter;
     button.textContent = `${YOUR_FILTER_LABELS[kind] || kind} (${counts[kind] || 0})`;
@@ -1240,6 +1304,7 @@ function walletEntry(height, addresses) {
 function renderWallet() {
   if (!connected) return;
   const addresses = new Set(connected.accounts);
+  const myListings = myActiveListings(addresses);
   const heights = new Set();
   for (const seal of seals) {
     if (addresses.has(seal.address)) heights.add(Number(seal.height));
@@ -1257,7 +1322,7 @@ function renderWallet() {
   const pairs = states.filter((s) => s.pair).length;
   const bitmapOnly = states.filter((s) => s.holdsBitmap && !s.holdsSeal).length;
   const sealOnly = states.filter((s) => s.holdsSeal && !s.holdsBitmap).length;
-  updateYourFilters(all.length, pairs, bitmapOnly, sealOnly);
+  updateYourFilters(all.length, pairs, bitmapOnly, sealOnly, myListings.length);
   const list = states.filter((s) => {
     if (yourFilter === "pairs") return s.pair;
     if (yourFilter === "bitmaps") return s.holdsBitmap && !s.holdsSeal;
@@ -1273,6 +1338,27 @@ function renderWallet() {
   const held = parts.length ? parts.join(" · ") : "nothing yet";
   walletAddress.textContent = `${who} · ${held}`;
   yourCopy.innerHTML = `<span class="connected">Connected</span> ${escapeText(who)} — ${held}.`;
+  if (yourFilter === "sale") {
+    if (!myListings.length) {
+      yourStatus.className = "result";
+      yourStatus.textContent = "No listings for this wallet.";
+      yourWallet.innerHTML = "";
+      yourPages.hidden = true;
+      yourPages.innerHTML = "";
+      return;
+    }
+    myListings.sort((a, b) => {
+      const ka = listingKind(a) === "bitmap" ? 1 : 0;
+      const kb = listingKind(b) === "bitmap" ? 1 : 0;
+      return ka - kb || Number(a.height) - Number(b.height);
+    });
+    yourStatus.className = "result";
+    yourStatus.textContent = `${myListings.length} listing${myListings.length === 1 ? "" : "s"} for sale.`;
+    yourWallet.innerHTML = myListings.map(saleEntry).join("");
+    yourPages.hidden = true;
+    yourPages.innerHTML = "";
+    return;
+  }
   if (!all.length) {
     yourStatus.className = "result";
     yourStatus.textContent = yourBitmapsError ? `Could not read your bitmaps: ${yourBitmapsError}` : yourBitmapsLoading ? "Reading your bitmaps…" : "No seals or bitmaps in this wallet yet.";
@@ -2157,6 +2243,12 @@ marketBuySelected?.addEventListener("click", () => {
 });
 
 yourWallet.addEventListener("click", (event) => {
+  const cancelButton = event.target.closest("[data-cancel-listing]");
+  if (cancelButton) {
+    const [kind, height] = cancelButton.dataset.cancelListing.split(":");
+    cancelListing(kind, Number(height), cancelButton);
+    return;
+  }
   const listSeal = event.target.closest("[data-list-seal]");
   if (listSeal) {
     openListDialog("seal", Number(listSeal.dataset.listSeal));
