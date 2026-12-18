@@ -2480,6 +2480,11 @@ marketMade.addEventListener("click", (event) => {
   updateBatchButton();
 });
 
+marketTrust?.addEventListener("click", (event) => {
+  event.stopPropagation();
+  openTrustPop(marketTrust);
+});
+
 marketBuySelected?.addEventListener("click", () => {
   const items = [...selectedListings]
     .map((key) => {
