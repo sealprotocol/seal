@@ -44,6 +44,7 @@ BITMAPS_TTL = int(os.environ.get("SEAL_BITMAPS_TTL", "43200"))
 HOST = os.environ.get("SEAL_MARKET_HOST", "127.0.0.1")
 PORT = int(os.environ.get("SEAL_MARKET_PORT", "8791"))
 MAX_AGE = int(os.environ.get("SEAL_MARKET_MAX_AGE", "600"))
+LISTING_CHECK = int(os.environ.get("SEAL_LISTING_CHECK", "60"))
 MIN_PRICE = 1000
 HEX = re.compile(r"^[0-9a-fA-F]+$")
 LOCK = threading.Lock()
@@ -923,6 +924,78 @@ def check_inscription_utxo(inscription_id, address, satpoint, amount):
     return True
 
 
+def listing_satpoint(listing):
+    match = re.fullmatch(r"([0-9a-fA-F]{64}):([0-9]+):([0-9]+)", str(listing.get("satpoint") or ""))
+    if not match:
+        return None
+    return match.group(1).lower(), int(match.group(2))
+
+
+def listing_moved(listing):
+    """True when the inscription is no longer at the listing's satpoint or
+    seller. Network errors are treated as "not moved" so a transient indexer
+    failure never cancels a live listing."""
+    inscription_id = str(listing.get("id") or "")
+    seller = str(listing.get("seller") or listing.get("address") or "")
+    if not inscription_id or not seller:
+        return False
+    url = f"{UNISAT_PROXY}/api/unisat/v1/indexer/inscription/info/{urllib.parse.quote(inscription_id)}"
+    try:
+        data = http_json(url, timeout=20)
+    except Exception:
+        return False
+    if data.get("code") != 0 or not isinstance(data.get("data"), dict):
+        return False
+    utxo = data["data"].get("utxo") or {}
+    if utxo.get("isSpent"):
+        return True
+    if str(utxo.get("address") or "") != seller:
+        return True
+    satpoint = listing_satpoint(listing)
+    if satpoint is not None:
+        vout = utxo.get("vout")
+        if str(utxo.get("txid") or "").lower() != satpoint[0] or vout is None or int(vout) != satpoint[1]:
+            return True
+    return False
+
+
+def check_listings():
+    """Mark active listings as sold once the inscription has moved."""
+    with LOCK:
+        rows = load_listings()
+    now = int(time.time())
+    sold = set()
+    for row in rows:
+        if (row.get("status") or "active") != "active":
+            continue
+        if listing_moved(row):
+            sold.add((row.get("kind") or "seal", int(row["height"]), row.get("createdAt")))
+    if not sold:
+        return
+    with LOCK:
+        current = load_listings()
+        changed = False
+        for item in current:
+            if (item.get("status") or "active") != "active":
+                continue
+            key = (item.get("kind") or "seal", int(item["height"]), item.get("createdAt"))
+            if key in sold:
+                item["status"] = "sold"
+                item["soldAt"] = now
+                changed = True
+        if changed:
+            write_listings(current)
+
+
+def watch_listings():
+    while True:
+        try:
+            check_listings()
+        except Exception as error:
+            print(f"listings: check failed {error!r}", flush=True)
+        time.sleep(max(10, LISTING_CHECK))
+
+
 def handle_list(body):
     kind = kind_of(body)
     height = body.get("height")
@@ -1017,8 +1090,18 @@ def handle_cancel(body):
     if not verify(address, cancel_message(kind, height, timestamp), signature):
         return 400, "the signature did not verify"
     with LOCK:
+        rows = load_listings()
+        target = next(
+            (item for item in rows if int(item["height"]) == height and (item.get("kind") or "seal") == kind),
+            None,
+        )
+        if target is None:
+            return 404, "no such listing"
+        seller = str(target.get("seller") or target.get("address") or "")
+        if seller != address:
+            return 400, "the connected address is not the seller of this listing"
         rows = [
-            item for item in load_listings()
+            item for item in rows
             if not (int(item["height"]) == height and (item.get("kind") or "seal") == kind)
         ]
         write_listings(rows)
@@ -1127,6 +1210,7 @@ def main():
         LISTINGS.write_text("[]\n")
     threading.Thread(target=warm_bitmaps, daemon=True).start()
     threading.Thread(target=warm_markets, daemon=True).start()
+    threading.Thread(target=watch_listings, daemon=True).start()
     server = ThreadingHTTPServer((HOST, PORT), Handler)
     print(f"market api on {HOST}:{PORT}", flush=True)
     server.serve_forever()
