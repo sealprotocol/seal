@@ -4723,6 +4723,8 @@ function repaintListDialog(message, bad) {
     : Boolean(made.find((entry) => entry.height === height));
   if (exists) {
     listDialogBody.innerHTML = listDialogHtml(kind, height, listingFor(kind, height));
+    const priceInput = listDialogBody.querySelector("#list-price");
+    if (priceInput && listingFor(kind, height)) priceInput.value = "";
     updateListUsd();
   }
   const note = listDialogBody.querySelector("#list-note");

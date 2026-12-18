@@ -2005,6 +2005,8 @@ function repaintListDialog(message, bad) {
   const exists = kind === "bitmap" ? yourBitmaps.has(height) : Boolean(sealByHeight(height));
   if (exists) {
     listDialogBody.innerHTML = listDialogHtml(kind, height, listingFor(kind, height));
+    const priceInput = listDialogBody.querySelector("#list-price");
+    if (priceInput && listingFor(kind, height)) priceInput.value = "";
     updateListUsd();
   }
   const note = listDialogBody.querySelector("#list-note");
