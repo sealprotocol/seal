@@ -2174,6 +2174,11 @@ async function inscribeWithWallet(heights, target) {
     if (usingPending) {
       const parent = await mod.fetchTxInfo(clean[0].txid, INSCRIBE_NET);
       cpfp = { parentFee: parent.fee, parentVsize: parent.vsize, targetRate: rate };
+      const ok = await confirmCpfp({ parent: clean[0].txid, rate, count: unique.length });
+      if (!ok) {
+        show("result", "Cancelled. Wait for the pending transaction to confirm, or use an address with confirmed BTC.");
+        return;
+      }
       show("result", "No confirmed coins: using your pending change with a boosted fee (CPFP)…");
     }
 
@@ -3687,6 +3692,57 @@ document.querySelector("#melt-teaser-close").addEventListener("click", () => {
 });
 
 // --- Inscribe dialog: the final summary before inscribing the selection. ---
+
+// CPFP confirmation: when the payment address has only pending coins, the
+// commit spends them and pays a boosted fee. Ask the user first.
+const cpfpDialog = document.querySelector("#cpfp-dialog");
+const cpfpBody = document.querySelector("#cpfp-body");
+let cpfpResolve = null;
+
+function confirmCpfp({ parent, rate, count }) {
+  return new Promise((resolve) => {
+    cpfpResolve = resolve;
+    cpfpBody.innerHTML = `
+      <div class="seal-dialog-top">
+        <div>
+          <h3 id="cpfp-title">Use pending coins?</h3>
+          <p class="facts">No confirmed coins in this address. You have pending change from a recent transaction.</p>
+        </div>
+      </div>
+      <p class="facts">We can spend that pending change now and pay a higher commit fee (CPFP) so the pending transaction and the commit confirm together. Your wallet will show the exact fee before you sign.</p>
+      <p class="facts">Target fee rate: ${rate} sat/vB · ${count} inscription${count === 1 ? "" : "s"} · parent ${escapeText(shortId(parent))}</p>
+      <div class="inscribe-actions">
+        <button type="button" class="inscribe inscribe-primary" id="cpfp-use">Use pending coins</button>
+        <button type="button" class="chip" id="cpfp-wait">Wait</button>
+      </div>
+    `;
+    if (!cpfpDialog.open) cpfpDialog.showModal();
+    document.querySelector("#cpfp-close").focus();
+  });
+}
+
+function closeCpfp(result) {
+  const resolve = cpfpResolve;
+  cpfpResolve = null;
+  if (cpfpDialog.open) cpfpDialog.close();
+  if (resolve) resolve(result);
+}
+
+cpfpDialog.addEventListener("click", (event) => {
+  if (event.target === cpfpDialog) closeCpfp(false);
+});
+cpfpDialog.addEventListener("close", () => {
+  if (cpfpResolve) {
+    const resolve = cpfpResolve;
+    cpfpResolve = null;
+    resolve(false);
+  }
+});
+document.querySelector("#cpfp-close").addEventListener("click", () => closeCpfp(false));
+cpfpBody.addEventListener("click", (event) => {
+  if (event.target.closest("#cpfp-use")) { closeCpfp(true); return; }
+  if (event.target.closest("#cpfp-wait")) closeCpfp(false);
+});
 
 const inscribeDialog = document.querySelector("#inscribe-dialog");
 const inscribeDialogBody = document.querySelector("#inscribe-dialog-body");
