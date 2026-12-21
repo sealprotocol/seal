@@ -22,7 +22,7 @@ The body matches:
 ^(0|[1-9][0-9]*)\.seal\n?$
 ```
 
-The number is a block height that already exists when the inscription is confirmed. The full rule for indexers is in [specification.md](specification.md).
+The number is a block height that already exists when the inscription is confirmed. The full rule for indexers is in [specification.md](specification.md), inscribed on-chain as `117d3e7825df3e0d738f40a0bf71b1243535a9a2c24a92c832d62068ab4e01b5i0` (`text/markdown;charset=utf-8`, sha256 `4d1e60582b8c15f0190a853c305f27bae7ea017657fa7fbe37dbc21fd4f1ab02`).
 
 ## The picture
 

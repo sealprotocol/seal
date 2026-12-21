@@ -99,5 +99,5 @@ the seller.
 - `js/sale.js` — sale PSBT, single and batch buy.
 - `js/inscribe.js` — commit/reveal, UTXO selection, CPFP.
 - `market.py` — listing API and validation.
-- `specification.md` — the protocol rule.
+- `specification.md` — the protocol rule, inscribed on-chain as `117d3e7825df3e0d738f40a0bf71b1243535a9a2c24a92c832d62068ab4e01b5i0` (`text/markdown;charset=utf-8`, sha256 `4d1e60582b8c15f0190a853c305f27bae7ea017657fa7fbe37dbc21fd4f1ab02`).
 - `integrators/README.md` — integration notes for wallets and marketplaces.

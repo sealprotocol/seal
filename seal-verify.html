@@ -1,0 +1,274 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SEAL verifier</title>
+<style>
+  :root { color-scheme: dark; }
+  body { margin: 0; padding: 20px; background: #0e1116; color: #e6e6e6; font: 14px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; }
+  h1 { font-size: 16px; margin: 0 0 4px; color: #f7931a; }
+  .sub { color: #8a93a3; margin-bottom: 16px; }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 10px; }
+  input { background: #161b22; border: 1px solid #2a3140; color: #e6e6e6; padding: 8px 10px; border-radius: 6px; font: inherit; }
+  input.h { width: 110px; } input.id { flex: 1; min-width: 260px; } input.snap { flex: 1; min-width: 260px; }
+  button { background: #f7931a; border: 0; color: #111; font: inherit; font-weight: 700; padding: 8px 16px; border-radius: 6px; cursor: pointer; }
+  button:disabled { opacity: .5; cursor: default; }
+  .check { padding: 6px 10px; border-radius: 6px; margin-bottom: 6px; background: #161b22; border-left: 3px solid #2a3140; }
+  .ok { border-left-color: #2ecc71; } .bad { border-left-color: #e74c3c; } .skip { border-left-color: #8a93a3; }
+  .tag { font-weight: 700; margin-right: 8px; }
+  .ok .tag { color: #2ecc71; } .bad .tag { color: #e74c3c; } .skip .tag { color: #8a93a3; }
+  .overall { margin-top: 14px; padding: 10px 14px; border-radius: 8px; font-weight: 700; }
+  .overall.ok { background: #12351f; color: #2ecc71; border: 1px solid #2ecc71; }
+  .overall.bad { background: #35121a; color: #e74c3c; border: 1px solid #e74c3c; }
+  .note { color: #8a93a3; font-size: 12px; margin-top: 14px; }
+  code { color: #c9a227; }
+</style>
+</head>
+<body>
+<h1>SEAL verifier</h1>
+<div class="sub">Check a single <code>{height}.seal</code> inscription against the SEAL rules and the on-chain snapshot.</div>
+
+<div class="row">
+  <input class="h" id="h" placeholder="height" inputmode="numeric">
+  <input class="id" id="id" placeholder="inscription id (txid iN)">
+  <button id="go">Verify</button>
+</div>
+<div class="row">
+  <input class="snap" id="snap" placeholder="snapshot inscription id(s), comma-separated (optional)">
+</div>
+<div id="out"></div>
+<div class="note">Rules: text <code>^(0|[1-9][0-9]*)\.seal\n?$</code>, height already exists when confirmed (<code>height &lt;= confirmed</code>), not coinbase, first is first. The snapshot check recomputes <code>seal_root</code> from the snapshot inscription and compares the entry for the height.</div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const out = $("out");
+const DEFAULT_SNAPS = [
+  "45fb84bc7c0cd2f2be3a0d3e5b06daa7fba358d1e64edf82be08240b1244b699i0",
+  "145115024c23645db33307ca30371289cb5e7a944f81c2aebbfecc8c8eab2e47i0",
+];
+
+function hexBytes(hex) {
+  const clean = hex.trim().toLowerCase();
+  const out = new Uint8Array(clean.length >> 1);
+  for (let i = 0; i < out.length; i += 1) out[i] = parseInt(clean.slice(i * 2, i * 2 + 2), 16);
+  return out;
+}
+function toHex(bytes) {
+  return Array.from(bytes).map((x) => x.toString(16).padStart(2, "0")).join("");
+}
+async function sha256(bytes) {
+  return new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+}
+async function sha256d(bytes) {
+  return sha256(await sha256(bytes));
+}
+async function rText(path) {
+  try {
+    const res = await fetch(path, { signal: AbortSignal.timeout(15000) });
+    if (!res.ok) throw new Error(String(res.status));
+    return await res.text();
+  } catch {
+    return "";
+  }
+}
+async function rBytes(path) {
+  try {
+    const res = await fetch(path, { signal: AbortSignal.timeout(15000) });
+    if (!res.ok) throw new Error(String(res.status));
+    return new Uint8Array(await res.arrayBuffer());
+  } catch {
+    return null;
+  }
+}
+async function maybeGunzip(bytes) {
+  if (bytes && bytes.length >= 2 && bytes[0] === 0x1f && bytes[1] === 0x8b) {
+    const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream("gzip"));
+    return new Uint8Array(await new Response(stream).arrayBuffer());
+  }
+  return bytes;
+}
+
+function parseId(id) {
+  const m = /^([0-9a-f]{64})i(\d+)$/.exec(id);
+  if (!m) throw new Error("bad inscription id");
+  const txid = hexBytes(m[1]);
+  const idx = new Uint8Array(4);
+  new DataView(idx.buffer).setUint32(0, Number(m[2]), false);
+  return { txid, idx };
+}
+async function sealLeaf(height, id) {
+  const { txid, idx } = parseId(id);
+  const buf = new Uint8Array(48);
+  buf.set(new TextEncoder().encode("seal"), 0);
+  new DataView(buf.buffer).setBigUint64(4, BigInt(height), false);
+  buf.set(txid, 12);
+  buf.set(idx, 44);
+  return sha256(buf);
+}
+async function snapshotRoot(seals) {
+  const entries = Object.entries(seals).map(([h, id]) => [Number(h), id]).sort((a, b) => a[0] - b[0]);
+  if (!entries.length) return "";
+  let level = await Promise.all(entries.map(([h, id]) => sealLeaf(h, id)));
+  while (level.length > 1) {
+    if (level.length % 2 === 1) level.push(level[level.length - 1]);
+    const next = [];
+    for (let i = 0; i < level.length; i += 2) {
+      const pair = new Uint8Array(64);
+      pair.set(level[i], 0);
+      pair.set(level[i + 1], 32);
+      next.push(await sha256(pair));
+    }
+    level = next;
+  }
+  return toHex(level[0]);
+}
+
+async function parseBlockCoinbase(hex) {
+  const b = hexBytes(hex);
+  const dv = new DataView(b.buffer);
+  let o = 80;
+  const vi = () => {
+    const n = b[o++];
+    if (n < 0xfd) return n;
+    if (n === 0xfd) { const v = b[o] | (b[o + 1] << 8); o += 2; return v; }
+    if (n === 0xfe) { const v = (b[o] | (b[o + 1] << 8) | (b[o + 2] << 16) | (b[o + 3] << 24)) >>> 0; o += 4; return v; }
+    const v = Number(dv.getBigUint64(o, true)); o += 8; return v;
+  };
+  const count = vi();
+  const verStart = o;
+  o += 4;
+  let segwit = false;
+  if (b[o] === 0x00 && b[o + 1] === 0x01) { segwit = true; o += 2; }
+  const inStart = o;
+  const nIn = vi();
+  for (let k = 0; k < nIn; k += 1) {
+    o += 36;
+    const sl = vi(); o += sl + 4;
+  }
+  const nOut = vi();
+  for (let k = 0; k < nOut; k += 1) {
+    o += 8;
+    const sp = vi(); o += sp;
+  }
+  const outEnd = o;
+  if (segwit) {
+    for (let k = 0; k < nIn; k += 1) {
+      const nw = vi();
+      for (let j = 0; j < nw; j += 1) { const wl = vi(); o += wl; }
+    }
+  }
+  const lockStart = o;
+  const body = new Uint8Array(4 + (outEnd - inStart) + 4);
+  body.set(b.subarray(verStart, verStart + 4), 0);
+  body.set(b.subarray(inStart, outEnd), 4);
+  body.set(b.subarray(lockStart, lockStart + 4), 4 + (outEnd - inStart));
+  const hash = await sha256d(body);
+  return toHex(hash.reverse());
+}
+
+function row(kind, tag, text) {
+  const el = document.createElement("div");
+  el.className = "check " + kind;
+  el.innerHTML = `<span class="tag">${tag}</span>${text}`;
+  out.appendChild(el);
+}
+
+async function verify() {
+  out.innerHTML = "";
+  const height = Number($("h").value);
+  const id = $("id").value.trim().toLowerCase();
+  const snaps = ($("snap").value.trim() || DEFAULT_SNAPS.join(",")).toLowerCase().split(",").map((s) => s.trim()).filter(Boolean);
+  if (!Number.isInteger(height) || height < 0) return row("bad", "FAIL", "height must be a non-negative integer.");
+  if (!/^[0-9a-f]{64}i\d+$/.test(id)) return row("bad", "FAIL", "inscription id must be <txid>i<index>.");
+  $("go").disabled = true;
+  try {
+    const infoRaw = await rText(`/r/inscription/${id}`);
+    if (!infoRaw) return row("bad", "FAIL", "could not read /r/inscription (recursive endpoints unavailable?).");
+    const info = JSON.parse(infoRaw);
+    const confirmed = Number(info.height || 0);
+    const number = Number(info.number || 0);
+    const delegate = info.delegate || "";
+    const ctype = String(info.content_type || "");
+    const clen = Number(info.content_length || 0);
+    const txid = id.split("i")[0];
+
+    row(delegate ? "bad" : "ok", delegate ? "FAIL" : "OK", `delegate: ${delegate || "none"}`);
+    row(number >= 0 ? "ok" : "bad", number >= 0 ? "OK" : "FAIL", `number: ${number}`);
+    row(confirmed > 0 ? "ok" : "bad", confirmed > 0 ? "OK" : "FAIL", `confirmed block: ${confirmed}`);
+    row(ctype.startsWith("text/plain") ? "ok" : "bad", ctype.startsWith("text/plain") ? "OK" : "FAIL", `content-type: ${ctype || "(none)"}`);
+    row(clen >= 6 && clen <= 16 ? "ok" : "bad", clen >= 6 && clen <= 16 ? "OK" : "FAIL", `content-length: ${clen}`);
+
+    const body = await rText(`/content/${id}`);
+    const match = /^(0|[1-9][0-9]*)\.seal\n?$/.exec(body);
+    const named = match ? Number(match[1]) : -1;
+    row(match ? "ok" : "bad", match ? "OK" : "FAIL", `text: ${JSON.stringify(body)}`);
+    row(named === height ? "ok" : "bad", named === height ? "OK" : "FAIL", `named height ${named} == ${height}`);
+    row(height <= confirmed ? "ok" : "bad", height <= confirmed ? "OK" : "FAIL", `height ${height} <= confirmed ${confirmed}`);
+
+    const blockHexRaw = await rText(`/r/block/${confirmed}`);
+    let coinbase = "";
+    if (blockHexRaw) {
+      let hex = blockHexRaw;
+      try { const d = JSON.parse(hex); if (typeof d === "string") hex = d; } catch {}
+      if (/^[0-9a-fA-F]+$/.test(hex.trim())) {
+        try { coinbase = await parseBlockCoinbase(hex); } catch {}
+      }
+    }
+    if (coinbase) {
+      row(txid !== coinbase ? "ok" : "bad", txid !== coinbase ? "OK" : "FAIL", `non-coinbase: tx ${txid.slice(0, 12)}… vs coinbase ${coinbase.slice(0, 12)}…`);
+    } else {
+      row("skip", "SKIP", "coinbase check: could not parse /r/block");
+    }
+
+    if (snaps.length) {
+      for (const snap of snaps) {
+        const snapBytes = await rBytes(`/content/${snap}`);
+        if (!snapBytes) {
+          row("bad", "FAIL", `snapshot ${snap.slice(0, 12)}…: could not read content`);
+          continue;
+        }
+        try {
+          const raw = await maybeGunzip(snapBytes);
+          const obj = JSON.parse(new TextDecoder().decode(raw));
+          const seals = obj.seals || {};
+          const root = await snapshotRoot(seals);
+          const rootOk = obj.p === "seal" && obj.op === "snapshot" && root === String(obj.seal_root || "").toLowerCase();
+          row(rootOk ? "ok" : "bad", rootOk ? "OK" : "FAIL", `snapshot ${snap.slice(0, 12)}… root ${root.slice(0, 16)}… == ${String(obj.seal_root || "").slice(0, 16)}…`);
+          const d0 = Number(obj.d0 || 0);
+          if (height < d0) {
+            const entry = seals[String(height)];
+            const entryOk = entry === id;
+            row(entryOk ? "ok" : "bad", entryOk ? "OK" : "FAIL", `snapshot ${snap.slice(0, 12)}… entry[${height}] = ${entry ? entry.slice(0, 12) + "…" : "(none)"}`);
+          } else {
+            row("skip", "SKIP", `snapshot ${snap.slice(0, 12)}…: height ${height} >= d0 ${d0}, not covered`);
+          }
+        } catch (e) {
+          row("bad", "FAIL", `snapshot ${snap.slice(0, 12)}… parse: ${e.message}`);
+        }
+      }
+    } else {
+      row("skip", "SKIP", "snapshot check skipped (no snapshot id)");
+    }
+
+    const bad = out.querySelectorAll(".check.bad").length;
+    const overall = document.createElement("div");
+    overall.className = "overall " + (bad ? "bad" : "ok");
+    overall.textContent = bad ? `INVALID (${bad} failed)` : "VALID SEAL";
+    out.appendChild(overall);
+  } catch (e) {
+    row("bad", "FAIL", e.message);
+  } finally {
+    $("go").disabled = false;
+  }
+}
+
+$("go").addEventListener("click", verify);
+const params = new URLSearchParams(location.search);
+if (params.get("h")) $("h").value = params.get("h");
+if (params.get("id")) $("id").value = params.get("id");
+if (params.get("snap")) $("snap").value = params.get("snap");
+if (params.get("h") && params.get("id")) verify();
+</script>
+</body>
+</html>
