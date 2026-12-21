@@ -2094,7 +2094,8 @@ function showBlock(block) {
 // Inscribe one height through the wallet: build commit + reveal ourselves, ask
 // the wallet only to sign the commit PSBT, save both raw transactions, then
 // broadcast. Works with any wallet that can sign a PSBT.
-async function inscribeWithWallet(heights, target) {
+async function inscribeWithWallet(heights, target, onStep) {
+  const step = (id, status) => { try { onStep?.(id, status); } catch {} };
   const show = (cls, html) => {
     if (!target) return;
     target.className = cls;
@@ -2178,6 +2179,7 @@ async function inscribeWithWallet(heights, target) {
       show("result", "No confirmed coins: using your pending change with a boosted fee (CPFP)…");
     }
 
+    step("build", "active");
     show("result", batch ? `Building the batch commit (${unique.length} seals)…` : "Building the commit…");
     const plan = await mod.planInscription({
       contents: texts,
@@ -2193,7 +2195,9 @@ async function inscribeWithWallet(heights, target) {
       network: INSCRIBE_NET,
       cpfp,
     });
+    step("build", "done");
 
+    step("sign", "active");
     show("result", batch ? `Sign one commit for ${unique.length} seals in your wallet…` : "Sign the commit transaction in your wallet…");
     const signed = await signPsbt(connected.id, plan.commitPsbtBase64, {
       address: addrs.payment.address,
@@ -2202,8 +2206,10 @@ async function inscribeWithWallet(heights, target) {
     });
     const commit = await mod.finalizeCommit(signed);
     const reveal = await mod.buildReveal(plan, commit.txid);
+    step("sign", "done");
 
     // Save both raw transactions before anything is broadcast.
+    step("save", "active");
     mod.savePending({
       ...plan,
       commitTxid: commit.txid,
@@ -2218,6 +2224,7 @@ async function inscribeWithWallet(heights, target) {
     show("result", "Broadcasting…");
     await mod.broadcast(commit.hex, INSCRIBE_NET);
     await mod.broadcast(reveal.hex, INSCRIBE_NET);
+    step("save", "done");
     const now = Date.now();
     unique.forEach((height, index) => {
       mod.addHistory({
@@ -2248,7 +2255,9 @@ async function inscribeWithWallet(heights, target) {
     } else {
       show("result", `${escapeText(texts[0])} is on its way. ${link(0)}`);
     }
+    step("done", "done");
   } catch (error) {
+    step("error", "error");
     show("result bad", `Could not inscribe: ${escapeText(error.message)}`);
   }
 }
@@ -2520,7 +2529,7 @@ let feeRates = { fast: 0, halfHour: 0, hour: 0 };
 let inscribeFeeMode = (() => { try { return localStorage.getItem("seal.fee.mode") || "fast"; } catch { return "fast"; } })();
 let inscribeFeeCustom = (() => { try { return Math.max(1, Number(localStorage.getItem("seal.fee.custom")) || 0); } catch { return 0; } })();
 let supportEnabled = false;
-let supportSats = 1000;
+let supportSats = 330;
 const SUPPORT_MIN = 330;
 
 function selectedFeeRate() {
@@ -2565,6 +2574,7 @@ async function reloadFees() {
       `<span class="unit">sat/vB</span>`,
     ].join("");
     feesReady = true;
+    updateInscribeFeeChips();
   } catch {
     if (!feesReady) feesEl.textContent = "—";
   }
@@ -3753,6 +3763,7 @@ let inscribeDialogHeights = [];
 
 function inscribeDialogHtml(heights) {
   const ordered = [...heights].sort((a, b) => a - b);
+  const count = ordered.length;
   const list = ordered.map((h) => {
     const name = Number(h).toLocaleString("en-US", { useGrouping: false });
     return `<li class="inscribe-item"><span>${name}.seal</span><button type="button" class="inscribe-remove" data-inscribe-remove="${h}" title="Remove ${name}.seal" aria-label="Remove ${name}.seal">✕</button></li>`;
@@ -3761,24 +3772,29 @@ function inscribeDialogHtml(heights) {
     (market) =>
       `<a class="market-option" role="menuitem" href="${inscribeMarketHref(market.id, ordered)}" target="_blank" rel="noopener noreferrer"><span class="market-logo"><img src="${market.logo}" alt="" loading="lazy" onerror="this.remove()"></span>${market.name}</a>`
   ).join("");
+  const marketBlock = `<div class="inscribe-market">
+          <button type="button" class="inscribe inscribe-outline" id="inscribe-dialog-markets" aria-haspopup="true" aria-expanded="false">Link Web <span class="caret" aria-hidden="true">▾</span></button>
+          <div class="market-menu" id="inscribe-market-menu" role="menu" hidden>${marketOptions}</div>
+        </div>`;
   const walletLogo = (() => {
     const provider = allWallets().find((w) => w.id === connected?.id);
     if (!provider) return "";
-    return `<span class="wallet-logo" style="background:${provider.color}">${provider.mark || ""}<img src="${provider.logo}" alt="" loading="lazy" onerror="this.remove()"></span>`;
+    return `<span class="wallet-logo" style="background:${provider.color}"><span class="wallet-mark">${provider.mark || ""}</span><img src="${provider.logo}" alt="" loading="lazy" onerror="this.parentNode.classList.add('no-logo');this.remove()"></span>`;
   })();
   const walletName = (() => {
     const name = String(connected?.name || "wallet");
     return /wallet\s*$/i.test(name) ? name : `${name} Wallet`;
   })();
+  const walletShort = (() => {
+    const name = String(connected?.name || "your wallet");
+    return name.replace(/\s*wallet\s*$/i, "") || "your wallet";
+  })();
   const walletAddress = shortAddress(connected?.accounts?.[0] || "");
   const action = connected
     ? `<button type="button" class="inscribe inscribe-with inscribe-primary" id="inscribe-dialog-wallet" data-heights="${ordered.join(",")}" title="Inscribe with ${escapeText(walletName)}${walletAddress ? " · " + escapeText(walletAddress) : ""}">${walletLogo}<span class="inscribe-wallet-name">${escapeText(walletName)}</span><span class="inscribe-arrow" aria-hidden="true">→</span></button>${marketBlock}`
     : PUBLIC_SITE
-      ? `<div class="inscribe-market">
-          <button type="button" class="inscribe inscribe-outline" id="inscribe-dialog-markets" aria-haspopup="true" aria-expanded="false">Link Web <span class="caret" aria-hidden="true">▾</span></button>
-          <div class="market-menu" id="inscribe-market-menu" role="menu" hidden>${marketOptions}</div>
-        </div>`
-      : `<button type="button" class="inscribe inscribe-outline" id="inscribe-dialog-connect">Connect wallet</button>`;
+      ? marketBlock
+      : `<button type="button" class="inscribe inscribe-outline" id="inscribe-dialog-connect">Connect wallet</button>${marketBlock}`;
   const feeRow = connected ? (() => {
     const presets = [["fast", "Fast", feeRates.fast], ["halfHour", "30m", feeRates.halfHour], ["hour", "1h", feeRates.hour]];
     const chips = presets.map(([key, label, value]) => `<button type="button" class="chip${inscribeFeeMode === key ? " on" : ""}" data-fee-mode="${key}">${label} ${value || "—"}</button>`).join("");
@@ -3786,44 +3802,132 @@ function inscribeDialogHtml(heights) {
     return `<div class="inscribe-fee" role="group" aria-label="Fee rate">
       <span class="inscribe-fee-label">Fee</span>
       ${chips}
-      <label class="chip${inscribeFeeMode === "custom" ? " on" : ""}"><input type="number" id="fee-custom" min="1" max="10000" step="0.1" value="${customValue}" data-fee-custom> <span>sat/vB</span></label>
+      <label class="chip fee-custom-chip${inscribeFeeMode === "custom" ? " on" : ""}"><span class="fee-custom-box"><input type="number" id="fee-custom" min="1" max="10000" step="0.1" value="${customValue}" data-fee-custom></span> <span class="fee-custom-unit">sat/vB</span></label>
     </div>`;
   })() : "";
-  const feeNote = connected && INSCRIBE_NET === "mainnet" && SEAL_FEE_ADDRESS && SEAL_FEE_PER_SEAL > 0 && ordered.length
-    ? `<p class="facts">Protocol fee: ${SEAL_FEE_PER_SEAL} sats per seal · ${ordered.length * SEAL_FEE_PER_SEAL} sats total.</p>`
+  const feeNote = connected && INSCRIBE_NET === "mainnet" && SEAL_FEE_ADDRESS && SEAL_FEE_PER_SEAL > 0 && count
+    ? `<p class="facts">Protocol fee: ${SEAL_FEE_PER_SEAL} sats per seal · ${count * SEAL_FEE_PER_SEAL} sats total.</p>`
     : "";
   const supportRow = connected && INSCRIBE_NET === "mainnet" && SEAL_FEE_ADDRESS
     ? `<div class="inscribe-support" role="group" aria-label="Support Seal Protocol">
-      <label class="chip${supportEnabled ? " on" : ""}"><input type="checkbox" id="support-toggle" data-support-toggle${supportEnabled ? " checked" : ""}> <span>Support Seal Protocol</span></label>
-      <label class="chip"><input type="number" id="support-sats" min="${SUPPORT_MIN}" max="10000000" step="10" value="${Math.max(SUPPORT_MIN, Number(supportSats) || 1000)}" data-support-sats${supportEnabled ? "" : " disabled"}> <span>sats</span></label>
+      <label class="chip support-toggle-chip${supportEnabled ? " on" : ""}"><input type="checkbox" id="support-toggle" data-support-toggle${supportEnabled ? " checked" : ""}> <span>Support Seal Protocol</span></label>
+      <label class="chip"><input type="number" id="support-sats" min="${SUPPORT_MIN}" max="10000000" step="10" value="${Math.max(SUPPORT_MIN, Number(supportSats) || SUPPORT_MIN)}" data-support-sats${supportEnabled ? "" : " disabled"}> <span>sats</span></label>
       <button type="button" class="chip chip-mini" data-support-preset="1000">1k</button>
       <button type="button" class="chip chip-mini" data-support-preset="5000">5k</button>
       <button type="button" class="chip chip-mini" data-support-preset="10000">10k</button>
       <span class="support-hint">min ${SUPPORT_MIN} sats</span>
     </div>`
     : "";
-  const heading = ordered.length
-    ? `Inscribe ${ordered.length} ${ordered.length === 1 ? "seal" : "seals"}`
+  const heading = count
+    ? (count === 1
+        ? `Inscribe ${Number(ordered[0]).toLocaleString("en-US", { useGrouping: false })}.seal`
+        : `Inscribe ${count} seals`)
     : "Recent inscriptions";
-  const intro = ordered.length
-    ? "These texts will be inscribed exactly as shown. Only the first inscription of each text is a seal. Remove any you don't want, then inscribe."
-    : "Your recent inscriptions are kept here, on this device.";
+  const previewBlock = count ? knownFreeBlock(ordered[0]) : null;
+  const previewGlyph = previewBlock ? glyphImage(previewBlock) : "";
+  const previewGlyphs = ordered.map((h) => {
+    const block = knownFreeBlock(h);
+    return block ? glyphImage(block) : "";
+  }).join("");
+  const previewText = count === 1
+    ? `${Number(ordered[0]).toLocaleString("en-US", { useGrouping: false })}.seal`
+    : (count ? `${count} seals` : "");
+  const postage = 546 * Math.max(1, count);
+  const rate = selectedFeeRate();
+  const estVsize = 354 + Math.max(0, count - 1) * 70;
+  const estFee = Math.round(estVsize * rate);
+  const netFeeLabel = `~${estFee.toLocaleString("en-US")} sats (${rate} sat/vB)`;
+  const protocolFeeLabel = INSCRIBE_NET === "mainnet" && SEAL_FEE_ADDRESS && SEAL_FEE_PER_SEAL > 0
+    ? `${count * SEAL_FEE_PER_SEAL} sats`
+    : "0 sats (0%)";
+  const previewStatus = connected ? "AWAITING WALLET SIGNATURE" : "CONNECT WALLET";
+  const steps = [
+    ["build", "Build Taproot commit + reveal in browser"],
+    ["sign", `Sign PSBT in ${escapeText(walletShort)} (keys never leave wallet)`],
+    ["save", "Save reveal locally & broadcast to Bitcoin"],
+  ].map(([id, label]) => `<li data-step="${id}"><span class="step-ico" aria-hidden="true"></span><span class="step-label">${label}</span></li>`).join("");
   return `
-    <h3 id="inscribe-dialog-title">${heading}</h3>
-    <p class="facts">${intro}</p>
-    ${ordered.length ? `<ul class="inscribe-list">${list}</ul>` : ""}
-    <p class="inscribe-progress" id="inscribe-dialog-progress" hidden></p>
-    <p class="result" id="inscribe-dialog-status" role="status"></p>
-    ${feeRow}
-    ${feeNote}
-    ${supportRow}
-    ${ordered.length ? `<div class="inscribe-actions">
-      ${action}
-      <button type="button" class="chip" id="inscribe-dialog-cancel">Cancel</button>
-    </div>` : ""}
-    ${!connected && PUBLIC_SITE && ordered.length ? `<p class="facts">Each option is a <strong>web link</strong>: it opens that market's inscribe page with the text ready (or to paste).</p>` : ""}
-    <div id="inscribe-dialog-history"></div>
+    <div class="inscribe-studio">
+      <div class="inscribe-studio-head">
+        <span class="inscribe-kicker"><span class="dot" aria-hidden="true"></span> 1-CLICK ON-SITE INSCRIPTION</span>
+        <h3 id="inscribe-dialog-title">${heading}</h3>
+      </div>
+      <div class="inscribe-studio-grid">
+        <div class="inscribe-studio-left">
+          <div class="inscribe-summary">
+            <div class="inscribe-sum-row"><span>Inscription Text</span><b>${count === 1 ? escapeText(previewText) : `${count} seals`}</b></div>
+            <div class="inscribe-sum-row"><span>Protocol / Service Fee</span><b>${protocolFeeLabel}</b></div>
+            <div class="inscribe-sum-row"><span>Inscription Postage</span><b>${postage.toLocaleString("en-US")} sats</b></div>
+            <div class="inscribe-sum-row"><span>Bitcoin Network Fee</span><b id="inscribe-net-fee">${netFeeLabel}</b></div>
+          </div>
+          ${count > 1 ? `<ul class="inscribe-list">${list}</ul>` : ""}
+          ${count ? `<ul class="inscribe-steps" id="inscribe-steps">${steps}</ul>` : ""}
+          <p class="inscribe-progress" id="inscribe-dialog-progress" hidden></p>
+          <p class="result" id="inscribe-dialog-status" role="status"></p>
+          ${feeRow}
+          ${feeNote}
+          ${supportRow}
+          ${count ? `<div class="inscribe-actions">
+            ${action}
+            <button type="button" class="chip" id="inscribe-dialog-cancel">Cancel</button>
+          </div>` : ""}
+          ${!connected && PUBLIC_SITE && count ? `<p class="facts">Each option is a <strong>web link</strong>: it opens that market's inscribe page with the text ready (or to paste).</p>` : ""}
+        </div>
+        <div class="inscribe-studio-right">
+          <div class="inscribe-preview" id="inscribe-preview">
+            <div class="inscribe-preview-glyph">
+              <div class="inscribe-preview-stage${count > 1 ? " is-grid" : ""}" id="inscribe-preview-stage">
+                ${count > 1 ? `<div class="inscribe-preview-grid">${previewGlyphs}</div>` : previewGlyph}
+                <span class="entropy" id="inscribe-preview-entropy" aria-hidden="true"></span>
+              </div>
+              <svg class="inscribe-preview-ring" id="inscribe-preview-ring" viewBox="0 0 100 100" aria-hidden="true">
+                <circle class="ring-track" cx="50" cy="50" r="47"></circle>
+                <circle class="ring-fill" cx="50" cy="50" r="47"></circle>
+              </svg>
+            </div>
+            <div class="inscribe-preview-text">${escapeText(previewText)}</div>
+            <div class="inscribe-preview-status" id="inscribe-preview-status">${previewStatus}</div>
+            <div class="inscribe-flow" id="inscribe-flow" aria-hidden="true">
+              <span class="flow-node" data-flow="commit">COMMIT</span>
+              <span class="flow-link"><span class="flow-link-fill"></span></span>
+              <span class="flow-node" data-flow="reveal">REVEAL</span>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="inscribe-trust" aria-label="How it works">
+        <span>Non-custodial PSBT</span>
+        <span>100% client-side</span>
+        <span>Pre-signed reveal</span>
+        <span>UTXO-safe</span>
+      </div>
+      <div id="inscribe-dialog-history"></div>
+    </div>
   `;
+}
+
+// Live network-fee estimate in the inscribe studio (updates with the fee rate).
+function updateInscribeFeeEstimate() {
+  const el = inscribeDialogBody.querySelector("#inscribe-net-fee");
+  if (!el) return;
+  const count = inscribeDialogHeights.length || 1;
+  const rate = selectedFeeRate();
+  const estVsize = 354 + Math.max(0, count - 1) * 70;
+  const estFee = Math.round(estVsize * rate);
+  el.textContent = `~${estFee.toLocaleString("en-US")} sats (${rate} sat/vB)`;
+}
+
+// Keep the Fast/30m/1h chips in sync with the live fee rates while the dialog is open.
+function updateInscribeFeeChips() {
+  const dialog = document.querySelector("#inscribe-dialog");
+  if (!dialog || !dialog.open) return;
+  const labels = { fast: "Fast", halfHour: "30m", hour: "1h" };
+  for (const button of dialog.querySelectorAll("[data-fee-mode]")) {
+    const key = button.dataset.feeMode;
+    const value = feeRates[key];
+    button.textContent = `${labels[key] || key} ${value || "—"}`;
+  }
+  updateInscribeFeeEstimate();
 }
 
 // Wallet picker shown inside the inscribe dialog when no wallet is connected, so
@@ -3831,7 +3935,7 @@ function inscribeDialogHtml(heights) {
 function inscribeWalletPickerHtml(heights, note = "") {
   const wallets = availableWallets();
   const buttons = wallets
-    .map((w) => `<button type="button" class="chip" data-inscribe-wallet="${w.id}"><span class="wallet-logo" style="background:${w.color}">${w.mark || ""}<img src="${w.logo}" alt="" loading="lazy" onerror="this.remove()"></span>${w.name}</button>`)
+    .map((w) => `<button type="button" class="chip" data-inscribe-wallet="${w.id}"><span class="wallet-logo" style="background:${w.color}"><span class="wallet-mark">${w.mark || ""}</span><img src="${w.logo}" alt="" loading="lazy" onerror="this.parentNode.classList.add('no-logo');this.remove()"></span>${w.name}</button>`)
     .join("");
   return `
     <h3 id="inscribe-dialog-title">Connect a wallet</h3>
@@ -3849,6 +3953,7 @@ function openInscribeDialog(allowEmpty = false) {
   if (!ordered.length && !allowEmpty) return;
   supportEnabled = false;
   inscribeDialogHeights = ordered;
+  inscribeDialog.classList.toggle("inscribe-studio-dialog", ordered.length > 0);
   inscribeDialogBody.innerHTML = inscribeDialogHtml(ordered);
   if (!inscribeDialog.open) inscribeDialog.showModal();
   import("./inscribe.js?v=14").then((mod) => mod.preload?.()).catch(() => {});
@@ -3861,6 +3966,7 @@ function openInscribeDialog(allowEmpty = false) {
 function refreshInscribeDialog() {
   const ordered = [...freeSelected].sort((a, b) => a - b);
   inscribeDialogHeights = ordered;
+  inscribeDialog.classList.toggle("inscribe-studio-dialog", ordered.length > 0);
   inscribeDialogBody.innerHTML = inscribeDialogHtml(ordered);
   renderHistory();
 }
@@ -3948,6 +4054,7 @@ inscribeDialogBody.addEventListener("input", (event) => {
   } catch {}
   for (const button of inscribeDialogBody.querySelectorAll("[data-fee-mode]")) button.classList.remove("on");
   input.closest("label")?.classList.add("on");
+  updateInscribeFeeEstimate();
 });
 
 inscribeDialog.addEventListener("close", () => setInscribeMarketMenu(false));
@@ -3975,6 +4082,7 @@ inscribeDialogBody.addEventListener("click", async (event) => {
     }
     const customLabel = inscribeDialogBody.querySelector("[data-fee-custom]")?.closest("label");
     if (customLabel) customLabel.classList.toggle("on", inscribeFeeMode === "custom");
+    updateInscribeFeeEstimate();
     return;
   }
   if (event.target.closest("#inscribe-dialog-markets")) {
@@ -4016,13 +4124,89 @@ inscribeDialogBody.addEventListener("click", async (event) => {
     .filter((n) => Number.isInteger(n));
   const status = document.querySelector("#inscribe-dialog-status");
   const progress = document.querySelector("#inscribe-dialog-progress");
+  const stepsEl = inscribeDialogBody.querySelector("#inscribe-steps");
+  const previewEl = inscribeDialogBody.querySelector("#inscribe-preview");
+  const previewStatus = inscribeDialogBody.querySelector("#inscribe-preview-status");
+  const setStep = (id, state) => {
+    const li = stepsEl?.querySelector(`[data-step="${id}"]`);
+    if (!li) return;
+    li.classList.remove("active", "done", "error");
+    if (state) li.classList.add(state);
+  };
+  const ring = inscribeDialogBody.querySelector("#inscribe-preview-ring");
+  const flowEl = inscribeDialogBody.querySelector("#inscribe-flow");
+  const flowLink = flowEl?.querySelector(".flow-link");
+  const stage = inscribeDialogBody.querySelector("#inscribe-preview-stage");
+  const entropy = inscribeDialogBody.querySelector("#inscribe-preview-entropy");
+  const setFlow = (name, state) => {
+    const node = flowEl?.querySelector(`[data-flow="${name}"]`);
+    if (!node) return;
+    node.classList.remove("active", "done");
+    if (state) node.classList.add(state);
+  };
+  const onStep = (id, state) => {
+    if (id === "error") {
+      stepsEl?.querySelectorAll("li.active").forEach((li) => { li.classList.remove("active"); li.classList.add("error"); });
+      previewEl?.classList.remove("inscribed");
+      previewEl?.classList.add("failed");
+      ring?.classList.remove("active", "done");
+      flowEl?.querySelectorAll(".flow-node").forEach((n) => n.classList.remove("active"));
+      if (previewStatus) previewStatus.textContent = "FAILED";
+      return;
+    }
+    if (id === "done") {
+      previewEl?.classList.remove("failed");
+      previewEl?.classList.add("inscribed");
+      ring?.classList.remove("active");
+      ring?.classList.add("done");
+      setFlow("commit", "done");
+      setFlow("reveal", "done");
+      flowLink?.classList.add("done");
+      if (previewStatus) previewStatus.textContent = "INSCRIBED ✓";
+      return;
+    }
+    setStep(id, state);
+    if (state === "active") {
+      ring?.classList.add("active");
+      if (id === "build") {
+        setFlow("commit", "active");
+        if (stage && entropy) {
+          stage.classList.add("seal-forming");
+          stage.classList.remove("assembled");
+          entropy.classList.remove("done");
+          entropyScramble(entropy, () => {
+            entropy.classList.add("done");
+            stage.classList.add("assembled");
+            setTimeout(() => entropy.classList.remove("done"), 500);
+          });
+        }
+      } else {
+        setFlow("reveal", "active");
+      }
+      if (previewStatus) {
+        previewStatus.textContent = id === "build" ? "BUILDING COMMIT…" : id === "sign" ? "AWAITING WALLET SIGNATURE" : "SAVING & BROADCASTING…";
+      }
+    } else if (state === "done") {
+      if (id === "build") {
+        setFlow("commit", "done");
+        setFlow("reveal", "active");
+      } else if (id === "sign") {
+        setFlow("reveal", "active");
+      } else if (id === "save") {
+        setFlow("reveal", "done");
+        flowLink?.classList.add("done");
+      }
+    }
+  };
   const total = heights.length;
+  const originalLabel = walletButton.innerHTML;
   walletButton.disabled = true;
+  walletButton.innerHTML = `<span class="inscribe-wallet-name">Signing & Broadcasting PSBT…</span>`;
   if (progress && total > 1) {
     progress.hidden = false;
     progress.innerHTML = `<span>${total} seals · one commit + one reveal</span><span class="inscribe-progress-track"><span class="inscribe-progress-fill" style="width:0%"></span></span>`;
   }
-  await inscribeWithWallet(heights, status);
+  await inscribeWithWallet(heights, status, onStep);
   const failed = Boolean(status && status.classList.contains("bad"));
   if (progress && total > 1) {
     progress.innerHTML = failed
@@ -4030,6 +4214,7 @@ inscribeDialogBody.addEventListener("click", async (event) => {
       : `<span>Done: ${total} seals in one transaction.</span><span class="inscribe-progress-track"><span class="inscribe-progress-fill" style="width:100%"></span></span>`;
   }
   walletButton.disabled = false;
+  if (failed) walletButton.innerHTML = originalLabel;
   if (!failed) {
     // Keep the modal open: show the outcome and the fresh history instead of
     // just closing everything under the user.
@@ -4332,7 +4517,7 @@ inscribeDialogBody.addEventListener("click", async (event) => {
   }
   const preset = event.target.closest("[data-support-preset]");
   if (preset) {
-    supportSats = Math.max(SUPPORT_MIN, Number(preset.dataset.supportPreset) || 1000);
+    supportSats = Math.max(SUPPORT_MIN, Number(preset.dataset.supportPreset) || SUPPORT_MIN);
     supportEnabled = true;
     const input = inscribeDialogBody.querySelector("[data-support-sats]");
     if (input) { input.value = supportSats; input.disabled = false; }
@@ -4373,7 +4558,7 @@ renderHistory();
 const supportDialog = document.querySelector("#support-dialog");
 const supportDialogBody = document.querySelector("#support-dialog-body");
 const supportOpen = document.querySelector("#support-open");
-let supportAmount = 1000;
+let supportAmount = 330;
 let supportStatus = "";
 
 function supportDialogHtml() {
@@ -4395,7 +4580,7 @@ function supportDialogHtml() {
     <p class="facts">Seal Protocol is free and has no fees. If it has been useful to you, you can support it with any amount in sats. No obligation, no account.</p>
     <div class="support-amounts" role="group" aria-label="Amount">
       ${chips}
-      <label class="chip"><input type="number" id="support-custom" min="${SUPPORT_MIN}" max="10000000" step="10" value="${Math.max(SUPPORT_MIN, Number(supportAmount) || 1000)}" data-support-custom> <span>sats</span></label>
+      <label class="chip"><input type="number" id="support-custom" min="${SUPPORT_MIN}" max="10000000" step="10" value="${Math.max(SUPPORT_MIN, Number(supportAmount) || SUPPORT_MIN)}" data-support-custom> <span>sats</span></label>
     </div>
     <p class="facts support-hint">Minimum ${SUPPORT_MIN} sats (the network dust limit).</p>
     <p class="result" id="support-status" role="status">${supportStatus}</p>
@@ -4418,7 +4603,7 @@ function openSupportDialog() {
 function supportWalletPickerHtml(note = "") {
   const wallets = availableWallets();
   const buttons = wallets
-    .map((w) => `<button type="button" class="chip" data-support-wallet="${w.id}"><span class="wallet-logo" style="background:${w.color}">${w.mark || ""}<img src="${w.logo}" alt="" loading="lazy" onerror="this.remove()"></span>${w.name}</button>`)
+    .map((w) => `<button type="button" class="chip" data-support-wallet="${w.id}"><span class="wallet-logo" style="background:${w.color}"><span class="wallet-mark">${w.mark || ""}</span><img src="${w.logo}" alt="" loading="lazy" onerror="this.parentNode.classList.add('no-logo');this.remove()"></span>${w.name}</button>`)
     .join("");
   return `
     <h3 id="support-dialog-title">Connect a wallet</h3>
@@ -4474,7 +4659,7 @@ supportDialog?.addEventListener("click", (event) => {
 supportDialogBody?.addEventListener("click", async (event) => {
   const preset = event.target.closest("[data-support-amount]");
   if (preset) {
-    supportAmount = Math.max(SUPPORT_MIN, Number(preset.dataset.supportAmount) || 1000);
+    supportAmount = Math.max(SUPPORT_MIN, Number(preset.dataset.supportAmount) || SUPPORT_MIN);
     supportDialogBody.innerHTML = supportDialogHtml();
     return;
   }
@@ -4851,7 +5036,7 @@ function renderWalletMobile() {
     <div class="wallet-mobile-list">
       ${allWallets().filter((w) => w.id !== "tap").map((w) => `
         <div class="wallet-mobile-item">
-          <span class="wallet-logo" style="background:${w.color}">${w.mark || ""}<img src="${w.logo}" alt="" loading="lazy" onerror="this.remove()"></span>
+          <span class="wallet-logo" style="background:${w.color}"><span class="wallet-mark">${w.mark || ""}</span><img src="${w.logo}" alt="" loading="lazy" onerror="this.parentNode.classList.add('no-logo');this.remove()"></span>
           <span class="wallet-mobile-name">${w.name}</span>
         </div>
       `).join("")}
@@ -4921,7 +5106,7 @@ function startWalletConnect() {
     return;
   }
   walletMenu.className = "wallet-menu";
-  walletMenu.innerHTML = wallets.map((w) => `<button type="button" class="chip" data-wallet="${w.id}"><span class="wallet-logo" style="background:${w.color}">${w.mark || ""}<img src="${w.logo}" alt="" loading="lazy" onerror="this.remove()"></span>${w.name}</button>`).join("");
+  walletMenu.innerHTML = wallets.map((w) => `<button type="button" class="chip" data-wallet="${w.id}"><span class="wallet-logo" style="background:${w.color}"><span class="wallet-mark">${w.mark || ""}</span><img src="${w.logo}" alt="" loading="lazy" onerror="this.parentNode.classList.add('no-logo');this.remove()"></span>${w.name}</button>`).join("");
   setWalletMenu(true);
 }
 walletConnect.addEventListener("click", startWalletConnect);

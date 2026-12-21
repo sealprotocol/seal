@@ -945,7 +945,7 @@ function renderWalletMobile() {
     <div class="wallet-mobile-list">
       ${allWallets().filter((w) => w.id !== "tap").map((w) => `
         <div class="wallet-mobile-item">
-          <span class="wallet-logo" style="background:${w.color}">${w.mark || ""}<img src="${w.logo}" alt="" loading="lazy" onerror="this.remove()"></span>
+          <span class="wallet-logo" style="background:${w.color}"><span class="wallet-mark">${w.mark || ""}</span><img src="${w.logo}" alt="" loading="lazy" onerror="this.parentNode.classList.add('no-logo');this.remove()"></span>
           <span class="wallet-mobile-name">${w.name}</span>
         </div>
       `).join("")}
@@ -1012,7 +1012,7 @@ walletConnect.addEventListener("click", () => {
     return;
   }
   walletMenu.className = "wallet-menu";
-  walletMenu.innerHTML = wallets.map((w) => `<button type="button" class="chip" data-wallet="${w.id}"><span class="wallet-logo" style="background:${w.color}">${w.mark || ""}<img src="${w.logo}" alt="" loading="lazy" onerror="this.remove()"></span>${w.name}</button>`).join("");
+  walletMenu.innerHTML = wallets.map((w) => `<button type="button" class="chip" data-wallet="${w.id}"><span class="wallet-logo" style="background:${w.color}"><span class="wallet-mark">${w.mark || ""}</span><img src="${w.logo}" alt="" loading="lazy" onerror="this.parentNode.classList.add('no-logo');this.remove()"></span>${w.name}</button>`).join("");
   setWalletMenu(true);
 });
 

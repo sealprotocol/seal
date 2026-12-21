@@ -9,6 +9,9 @@
   --red: #ff6b6b;
   --mono: "IBM Plex Mono", ui-monospace, monospace;
   --sans: "IBM Plex Sans", "Segoe UI", sans-serif;
+  --r-sm: 8px;
+  --r-md: 12px;
+  --r-lg: 18px;
 }
 
 * { box-sizing: border-box; }
@@ -377,6 +380,8 @@ button.chip.on {
   height: 100%;
   object-fit: cover;
 }
+.wallet-logo .wallet-mark { display: none; }
+.wallet-logo.no-logo .wallet-mark { display: inline; }
 
 .wallet-menu button.chip {
   display: flex;
@@ -1395,6 +1400,273 @@ body.has-tray { padding-bottom: 72px; }
   transition: width 0.3s ease;
 }
 
+/* Inscribe studio modal: two-column layout (summary + steps + live preview). */
+.seal-dialog.inscribe-studio-dialog {
+  width: min(920px, calc(100vw - 24px));
+  border-radius: 18px;
+  padding: 20px 22px 24px;
+}
+.inscribe-studio { display: flex; flex-direction: column; gap: 16px; }
+.inscribe-studio-head { display: flex; flex-direction: column; gap: 6px; }
+.inscribe-kicker {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-family: var(--mono);
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--orange);
+}
+.inscribe-kicker .dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--orange);
+  box-shadow: 0 0 8px var(--orange);
+}
+.inscribe-studio-head h3 { margin: 0; }
+.inscribe-studio-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr);
+  gap: 18px;
+  align-items: start;
+}
+.inscribe-studio-left, .inscribe-studio-right { min-width: 0; }
+.inscribe-summary {
+  border: 1px solid var(--line);
+  background: var(--panel);
+  border-radius: 14px;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+.inscribe-sum-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 12px;
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--muted);
+}
+.inscribe-sum-row b { color: var(--text); font-weight: 600; text-align: right; }
+.inscribe-studio .inscribe-list {
+  margin-top: 10px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--panel);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  max-height: 100px;
+  overflow: auto;
+  font-size: 12px;
+}
+.inscribe-studio .inscribe-item {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 4px;
+  padding: 3px 8px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--bg);
+}
+.inscribe-studio .inscribe-item + .inscribe-item { border-top: 1px solid var(--line); }
+.inscribe-studio .inscribe-remove { padding: 0 2px; }
+.inscribe-steps {
+  list-style: none;
+  margin: 14px 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.inscribe-steps li {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--muted);
+}
+.inscribe-steps .step-ico {
+  width: 18px;
+  height: 18px;
+  flex: none;
+  border-radius: 50%;
+  border: 1px solid var(--line);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
+  line-height: 1;
+}
+.inscribe-steps li.active { color: var(--text); }
+.inscribe-steps li.active .step-ico {
+  border-color: var(--orange);
+  border-top-color: transparent;
+  animation: inscribe-spin 0.8s linear infinite;
+}
+.inscribe-steps li.done { color: var(--text); }
+.inscribe-steps li.done .step-ico { border-color: #2ea043; background: #2ea043; color: #fff; }
+.inscribe-steps li.done .step-ico::after { content: "✓"; }
+.inscribe-steps li.error .step-ico { border-color: #f85149; background: #f85149; color: #fff; }
+.inscribe-steps li.error .step-ico::after { content: "✕"; }
+@keyframes inscribe-spin { to { transform: rotate(360deg); } }
+.inscribe-preview {
+  border: 1px solid var(--line);
+  background: var(--panel);
+  border-radius: 14px;
+  padding: 18px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  min-height: 260px;
+  position: relative;
+  overflow: hidden;
+}
+.inscribe-preview-glyph {
+  position: relative;
+  width: min(200px, 100%);
+  aspect-ratio: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.inscribe-preview-glyph img, .inscribe-preview-glyph svg { width: 100%; height: auto; display: block; }
+.inscribe-preview-stage {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+}
+.inscribe-preview-stage .glyph { width: 100%; height: auto; }
+.inscribe-preview-glyph .inscribe-preview-ring {
+  position: absolute;
+  inset: -6px;
+  width: calc(100% + 12px);
+  height: calc(100% + 12px);
+  display: block;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.3s ease;
+}
+.inscribe-preview-ring .ring-track { fill: none; stroke: var(--line); stroke-width: 2; }
+.inscribe-preview-ring .ring-fill {
+  fill: none;
+  stroke: var(--orange);
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-dasharray: 295.3;
+  stroke-dashoffset: 295.3;
+  transition: stroke-dashoffset 0.4s ease;
+  transform-origin: 50% 50%;
+  transform-box: fill-box;
+}
+.inscribe-preview-ring.active { opacity: 1; }
+.inscribe-preview-ring.active .ring-fill { stroke-dasharray: 70 225; animation: ring-spin 1s linear infinite; }
+.inscribe-preview-ring.done { opacity: 1; }
+.inscribe-preview-ring.done .ring-fill { stroke-dashoffset: 0; stroke-dasharray: 295.3; animation: none; }
+@keyframes ring-spin { to { transform: rotate(360deg); } }
+.inscribe-flow {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 4px;
+  font-family: var(--mono);
+  font-size: 9px;
+  letter-spacing: 0.08em;
+  color: var(--muted);
+}
+.inscribe-flow .flow-node {
+  padding: 2px 7px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  transition: border-color 0.2s ease, color 0.2s ease, background 0.2s ease;
+}
+.inscribe-flow .flow-node.active { border-color: var(--orange); color: var(--orange); animation: flow-pulse 1s ease-in-out infinite; }
+.inscribe-flow .flow-node.done { border-color: #2ea043; color: #2ea043; background: rgba(46, 160, 67, 0.12); }
+.inscribe-flow .flow-link { position: relative; width: 28px; height: 2px; background: var(--line); overflow: hidden; border-radius: 999px; }
+.inscribe-flow .flow-link-fill { position: absolute; inset: 0; width: 0; background: var(--orange); transition: width 0.4s ease; }
+.inscribe-flow .flow-link.done .flow-link-fill { width: 100%; }
+@keyframes flow-pulse {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(247, 147, 26, 0); }
+  50% { box-shadow: 0 0 10px 1px rgba(247, 147, 26, 0.4); }
+}
+.inscribe-preview-stage.is-grid { align-items: center; }
+.inscribe-preview-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(34px, 1fr));
+  gap: 5px;
+  width: 100%;
+  max-height: 100%;
+  overflow: auto;
+  align-content: center;
+}
+.inscribe-preview-grid .glyph { width: 100%; height: auto; display: block; }
+.inscribe-trust {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 4px;
+}
+.inscribe-trust span {
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 3px 8px;
+  background: var(--panel);
+}
+.inscribe-trust span::before {
+  content: "✓ ";
+  color: var(--orange);
+}
+.inscribe-preview-text { font-family: var(--mono); font-size: 14px; color: var(--text); }
+.inscribe-preview-status {
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.inscribe-preview.inscribed { border-color: var(--orange); box-shadow: 0 0 24px rgba(247, 147, 26, 0.25); }
+.inscribe-preview.inscribed .inscribe-preview-status { color: var(--orange); }
+.inscribe-preview.inscribed .inscribe-preview-glyph { animation: inscribe-seal-pop 0.6s ease; }
+@keyframes inscribe-seal-pop {
+  0% { transform: scale(0.8); filter: brightness(2); }
+  60% { transform: scale(1.06); }
+  100% { transform: scale(1); filter: none; }
+}
+.inscribe-preview.failed { border-color: #f85149; }
+.inscribe-preview.failed .inscribe-preview-status { color: #f85149; }
+.inscribe-studio .inscribe-actions .inscribe,
+.inscribe-studio .inscribe-actions .chip {
+  border-radius: 10px;
+}
+.inscribe-studio .inscribe-fee .chip,
+.inscribe-studio .inscribe-support .chip,
+.inscribe-studio .inscribe-support .chip-mini {
+  border-radius: 999px;
+}
+.inscribe-studio .inscribe-actions .inscribe.inscribe-primary { border-radius: 10px; }
+@media (max-width: 700px) {
+  .inscribe-studio-grid { grid-template-columns: 1fr; }
+  .inscribe-studio-right { order: -1; }
+  .inscribe-preview { min-height: 200px; }
+}
+
 /* Inscribe modal: fee-rate selector (presets + custom). */
 .inscribe-fee {
   display: flex;
@@ -1407,6 +1679,29 @@ body.has-tray { padding-bottom: 72px; }
   color: var(--muted);
 }
 .inscribe-fee .chip.on { border-color: var(--orange); color: var(--orange); }
+.inscribe-fee .fee-custom-chip {
+  border-color: transparent;
+  background: transparent;
+  padding: 0;
+  color: var(--orange);
+}
+.inscribe-fee .fee-custom-chip .fee-custom-box {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 4px;
+  border: 1px solid var(--orange);
+  border-radius: 8px;
+  box-shadow: 0 0 0 1px rgba(247, 147, 26, 0.25), 0 0 10px rgba(247, 147, 26, 0.18);
+}
+.inscribe-fee .fee-custom-chip input { width: 44px; color: var(--orange); }
+.inscribe-fee .fee-custom-chip input::-webkit-inner-spin-button,
+.inscribe-fee .fee-custom-chip input::-webkit-outer-spin-button {
+  -webkit-appearance: inner-spin-button;
+  opacity: 1;
+  display: block;
+}
+.inscribe-fee .fee-custom-chip .fee-custom-unit { color: var(--orange); font-size: 12px; }
+.inscribe-fee .fee-custom-chip.on .fee-custom-box { background: rgba(247, 147, 26, 0.14); }
 .inscribe-fee label.chip { display: inline-flex; align-items: center; gap: 4px; }
 .inscribe-fee input {
   width: 56px;
@@ -2173,3 +2468,53 @@ dialog.wallet-drawer::backdrop { background: rgb(8 10 14 / 60%); }
 .wallet-drawer-body .section-head { margin-top: 0; }
 .wallet-drawer-body .wallet-gallery { grid-template-columns: 1fr; }
 
+
+++ css/app.css
+
+/* --- Harmonized rounded corners across the site --- */
+button { border-radius: var(--r-sm); }
+input:not([type="checkbox"]):not([type="radio"]) { border-radius: var(--r-sm); }
+button.chip, a.chip, button.kind, .free-chip, .tray-item, .seal .list-link { border-radius: 999px; }
+button.inscribe, a.inscribe { border-radius: var(--r-sm); }
+.block, button.block, .melt-card, .seal, .wallet-block, .wallet-mobile-item, .free-row, .fee-stack { border-radius: var(--r-md); }
+.wb-slot { border-radius: var(--r-sm); }
+.recent-menu, .wallet-menu, .market-menu { border-radius: var(--r-md); }
+.seal-dialog { border-radius: var(--r-lg); }
+.pair-panel { border-radius: var(--r-md); }
+.inscribe-tray { border-radius: 16px 16px 0 0; }
+.inscribe-progress-track, .inscribe-progress-fill { border-radius: 999px; }
+.inscribe-history-list li { border-radius: var(--r-sm); }
+.inscribe-list { border-radius: var(--r-md); }
+.inscribe-actions .inscribe { border-radius: var(--r-sm); }
+.inscribe-fee .chip, .inscribe-support .chip, .inscribe-support .chip-mini { border-radius: 999px; }
+.paper pre { border-radius: var(--r-md); }
+.shape-svg { border-radius: var(--r-sm); }
+.pending-rate { border-radius: var(--r-sm); }
+
+/* Support Seal Protocol: compact, harmonious row in the inscribe modal. */
+.inscribe-support { gap: 6px; margin-top: 10px; font-size: 11px; }
+.inscribe-support .chip { padding: 3px 8px; font-size: 11px; gap: 4px; }
+.inscribe-support .chip-mini { padding: 2px 6px; font-size: 10px; }
+.inscribe-support input[type="number"] { width: 5em; padding: 2px 4px; font-size: 11px; }
+.support-hint { font-size: 10px; }
+
+/* Support Seal Protocol: a soft orange glow invites without pre-checking. */
+.inscribe-support .support-toggle-chip {
+  border-color: rgba(247, 147, 26, 0.55);
+  color: var(--orange);
+  background: rgba(247, 147, 26, 0.08);
+  animation: support-chip-glow 2.8s ease-in-out infinite;
+}
+.inscribe-support .support-toggle-chip:hover {
+  background: rgba(247, 147, 26, 0.16);
+  border-color: var(--orange);
+}
+.inscribe-support .support-toggle-chip.on {
+  background: rgba(247, 147, 26, 0.2);
+  border-color: var(--orange);
+  animation: none;
+}
+@keyframes support-chip-glow {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(247, 147, 26, 0); }
+  50% { box-shadow: 0 0 12px 1px rgba(247, 147, 26, 0.35); }
+}
