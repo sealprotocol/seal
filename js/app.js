@@ -3840,7 +3840,7 @@ function inscribeDialogHtml(heights) {
   const protocolFeeLabel = INSCRIBE_NET === "mainnet" && SEAL_FEE_ADDRESS && SEAL_FEE_PER_SEAL > 0
     ? `${count * SEAL_FEE_PER_SEAL} sats`
     : "0 sats (0%)";
-  const previewStatus = connected ? "AWAITING WALLET SIGNATURE" : "CONNECT WALLET";
+  const previewStatus = PUBLIC_SITE ? "CHOOSE A MARKET" : (connected ? "AWAITING WALLET SIGNATURE" : "CONNECT WALLET");
   const steps = [
     ["build", "Build Taproot commit + reveal in browser"],
     ["sign", `Sign PSBT in ${escapeText(walletShort)} (keys never leave wallet)`],
@@ -3849,7 +3849,7 @@ function inscribeDialogHtml(heights) {
   return `
     <div class="inscribe-studio">
       <div class="inscribe-studio-head">
-        <span class="inscribe-kicker"><span class="dot" aria-hidden="true"></span> 1-CLICK ON-SITE INSCRIPTION</span>
+        <span class="inscribe-kicker"><span class="dot" aria-hidden="true"></span> ${PUBLIC_SITE ? "ON-SITE INSCRIPTION" : "1-CLICK ON-SITE INSCRIPTION"}</span>
         <h3 id="inscribe-dialog-title">${heading}</h3>
       </div>
       <div class="inscribe-studio-grid">
@@ -3858,10 +3858,10 @@ function inscribeDialogHtml(heights) {
             <div class="inscribe-sum-row"><span>Inscription Text</span><b>${count === 1 ? escapeText(previewText) : `${count} seals`}</b></div>
             <div class="inscribe-sum-row"><span>Protocol / Service Fee</span><b>${protocolFeeLabel}</b></div>
             <div class="inscribe-sum-row"><span>Inscription Postage</span><b>${postage.toLocaleString("en-US")} sats</b></div>
-            <div class="inscribe-sum-row"><span>Bitcoin Network Fee</span><b id="inscribe-net-fee">${netFeeLabel}</b></div>
+            ${PUBLIC_SITE ? "" : `<div class="inscribe-sum-row"><span>Bitcoin Network Fee</span><b id="inscribe-net-fee">${netFeeLabel}</b></div>`}
           </div>
           ${count > 1 ? `<ul class="inscribe-list">${list}</ul>` : ""}
-          ${count ? `<ul class="inscribe-steps" id="inscribe-steps">${steps}</ul>` : ""}
+          ${count && !PUBLIC_SITE ? `<ul class="inscribe-steps" id="inscribe-steps">${steps}</ul>` : ""}
           <p class="inscribe-progress" id="inscribe-dialog-progress" hidden></p>
           <p class="result" id="inscribe-dialog-status" role="status"></p>
           ${feeRow}
@@ -3887,20 +3887,26 @@ function inscribeDialogHtml(heights) {
             </div>
             <div class="inscribe-preview-text">${escapeText(previewText)}</div>
             <div class="inscribe-preview-status" id="inscribe-preview-status">${previewStatus}</div>
-            <div class="inscribe-flow" id="inscribe-flow" aria-hidden="true">
+            ${PUBLIC_SITE ? "" : `<div class="inscribe-flow" id="inscribe-flow" aria-hidden="true">
               <span class="flow-node" data-flow="commit">COMMIT</span>
               <span class="flow-link"><span class="flow-link-fill"></span></span>
               <span class="flow-node" data-flow="reveal">REVEAL</span>
-            </div>
+            </div>`}
           </div>
         </div>
       </div>
-      <div class="inscribe-trust" aria-label="How it works">
+      ${PUBLIC_SITE
+        ? `<div class="inscribe-trust" aria-label="How it works">
+        <span>0% service fees</span>
+        <span>First inscription only</span>
+        <span>Drawn from block data</span>
+      </div>`
+        : `<div class="inscribe-trust" aria-label="How it works">
         <span>Non-custodial PSBT</span>
         <span>100% client-side</span>
         <span>Pre-signed reveal</span>
         <span>UTXO-safe</span>
-      </div>
+      </div>`}
       <div id="inscribe-dialog-history"></div>
     </div>
   `;
