@@ -38,7 +38,7 @@
   <input class="snap" id="snap" placeholder="snapshot inscription id(s), comma-separated (optional)">
 </div>
 <div id="out"></div>
-<div class="note">Rules: text <code>^(0|[1-9][0-9]*)\.seal\n?$</code>, height already exists when confirmed (<code>height &lt;= confirmed</code>), not coinbase, first is first. The snapshot check recomputes the domain-separated Merkle root (<code>SHA256(0x00||"seal"||height||id)</code>, <code>SHA256(0x01||left||right)</code>) and <code>snapshot_digest = SHA256(0x02||"seal-snapshot"||d0||root)</code>.</div>
+<div class="note">Rules: text <code>^(0|[1-9][0-9]*)\.seal\n?$</code>, height already exists when confirmed (<code>height &lt;= confirmed</code>), not coinbase, first is first. A snapshot with <code>snapshot_digest</code> is v2: leaf <code>SHA256(0x00||"seal"||height||id)</code>, node <code>SHA256(0x01||left||right)</code>, digest <code>SHA256(0x02||"seal-snapshot"||d0||root)</code>. A snapshot without it is v1: leaf <code>SHA256("seal"||height||id)</code>, node <code>SHA256(left||right)</code>.</div>
 
 <script>
 const $ = (id) => document.getElementById(id);
@@ -97,8 +97,16 @@ function parseId(id) {
   new DataView(idx.buffer).setUint32(0, Number(m[2]), false);
   return { txid, idx };
 }
-async function sealLeaf(height, id) {
+async function sealLeaf(height, id, version) {
   const { txid, idx } = parseId(id);
+  if (version === 1) {
+    const buf = new Uint8Array(48);
+    buf.set(new TextEncoder().encode("seal"), 0);
+    new DataView(buf.buffer).setBigUint64(4, BigInt(height), false);
+    buf.set(txid, 12);
+    buf.set(idx, 44);
+    return sha256(buf);
+  }
   const buf = new Uint8Array(1 + 4 + 8 + 36);
   buf[0] = 0x00;
   buf.set(new TextEncoder().encode("seal"), 1);
@@ -107,7 +115,13 @@ async function sealLeaf(height, id) {
   buf.set(idx, 45);
   return sha256(buf);
 }
-async function hashPair(left, right) {
+async function hashPair(left, right, version) {
+  if (version === 1) {
+    const pair = new Uint8Array(64);
+    pair.set(left, 0);
+    pair.set(right, 32);
+    return sha256(pair);
+  }
   const pair = new Uint8Array(1 + 64);
   pair[0] = 0x01;
   pair.set(left, 1);
@@ -123,14 +137,14 @@ async function snapshotDigest(cutoff, rootBytes) {
   buf.set(rootBytes, 1 + label.length + 8);
   return sha256(buf);
 }
-async function snapshotRoot(seals) {
+async function snapshotRoot(seals, version) {
   const entries = Object.entries(seals).map(([h, id]) => [Number(h), id]).sort((a, b) => a[0] - b[0]);
   if (!entries.length) return new Uint8Array();
-  let level = await Promise.all(entries.map(([h, id]) => sealLeaf(h, id)));
+  let level = await Promise.all(entries.map(([h, id]) => sealLeaf(h, id, version)));
   while (level.length > 1) {
     if (level.length % 2 === 1) level.push(level[level.length - 1]);
     const next = [];
-    for (let i = 0; i < level.length; i += 2) next.push(await hashPair(level[i], level[i + 1]));
+    for (let i = 0; i < level.length; i += 2) next.push(await hashPair(level[i], level[i + 1], version));
     level = next;
   }
   return level[0];
@@ -244,14 +258,20 @@ async function verify() {
           const raw = await maybeGunzip(snapBytes);
           const obj = JSON.parse(new TextDecoder().decode(raw));
           const seals = obj.seals || {};
-          const rootBytes = await snapshotRoot(seals);
+          const version = obj.snapshot_digest ? 2 : 1;
+          const rootBytes = await snapshotRoot(seals, version);
           const root = toHex(rootBytes);
           const rootOk = obj.p === "seal" && obj.op === "snapshot" && root === String(obj.seal_root || "").toLowerCase();
-          row(rootOk ? "ok" : "bad", rootOk ? "OK" : "FAIL", `snapshot ${snap.slice(0, 12)}… root ${root.slice(0, 16)}… == ${String(obj.seal_root || "").slice(0, 16)}…`);
+          const rootLabel = rootOk ? (version === 1 ? "OK (v1)" : "OK") : "FAIL";
+          row(rootOk ? "ok" : "bad", rootLabel, `snapshot ${snap.slice(0, 12)}… root ${root.slice(0, 16)}… == ${String(obj.seal_root || "").slice(0, 16)}…`);
           const d0 = Number(obj.d0 ?? obj.cutoff_height ?? 0);
-          const digest = toHex(await snapshotDigest(d0, rootBytes));
-          const digestOk = digest === String(obj.snapshot_digest || "").toLowerCase();
-          row(digestOk ? "ok" : "bad", digestOk ? "OK" : "FAIL", `snapshot_digest ${digest.slice(0, 16)}… == ${String(obj.snapshot_digest || "").slice(0, 16)}…`);
+          if (version === 2) {
+            const digest = toHex(await snapshotDigest(d0, rootBytes));
+            const digestOk = digest === String(obj.snapshot_digest).toLowerCase();
+            row(digestOk ? "ok" : "bad", digestOk ? "OK" : "FAIL", `snapshot_digest ${digest.slice(0, 16)}… == ${String(obj.snapshot_digest).slice(0, 16)}…`);
+          } else {
+            row("ok", "OK (v1)", `snapshot ${snap.slice(0, 12)}… legacy, no snapshot_digest`);
+          }
           if (height < d0) {
             const entry = seals[String(height)];
             const entryOk = entry === id;
