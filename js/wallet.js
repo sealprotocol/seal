@@ -13,6 +13,24 @@
 // the wallet. The wallet-specific calls below are best-effort and must be
 // tested with real wallets on testnet before mainnet use.
 
+// Normalize signing options into a per-input list. `inputs` lets one PSBT mix
+// addresses (e.g. payment + ordinals); `indices` + `address` is the old form.
+function signInputsFor(opts = {}) {
+  const { address, indices, sighashTypes, inputs } = opts || {};
+  if (Array.isArray(inputs) && inputs.length) {
+    return inputs.map((entry) => ({
+      index: entry.index,
+      address: entry.address,
+      ...(sighashTypes ? { sighashTypes } : {}),
+    }));
+  }
+  return (indices || []).map((index) => ({
+    index,
+    address,
+    ...(sighashTypes ? { sighashTypes } : {}),
+  }));
+}
+
 const PROVIDERS = [
   {
     id: "unisat",
@@ -28,18 +46,22 @@ const PROVIDERS = [
       throw new Error("UniSat has no account method");
     },
     // UniSat exposes a single active address. It must be Taproot to inscribe.
+    // getAccounts does not open a second connect prompt after Connect.
     addresses: async () => {
       const u = window.unisat;
-      const accounts = typeof u.requestAccounts === "function" ? await u.requestAccounts() : await u.getAccounts();
+      let accounts = typeof u.getAccounts === "function" ? await u.getAccounts() : null;
+      if (!accounts || !accounts.length) {
+        accounts = typeof u.requestAccounts === "function" ? await u.requestAccounts() : await u.getAccounts();
+      }
       const address = accounts?.[0];
       if (!address) throw new Error("UniSat returned no address");
       const pubkey = typeof u.getPublicKey === "function" ? await u.getPublicKey() : "";
-      return singleTaproot(address, pubkey);
+      return singleAddress(address, pubkey);
     },
-    signPsbt: async (psbtBase64, { address, indices, sighashTypes } = {}) => {
+    signPsbt: async (psbtBase64, opts = {}) => {
       const u = window.unisat;
       if (typeof u.signPsbt !== "function") throw new Error("UniSat cannot sign PSBTs");
-      const toSignInputs = (indices || []).map((index) => ({ index, address, ...(sighashTypes ? { sighashTypes } : {}) }));
+      const toSignInputs = signInputsFor(opts);
       return await u.signPsbt(base64ToHex(psbtBase64), { autoFinalized: false, toSignInputs });
     },
     signMessage: async (address, message) => {
@@ -62,7 +84,7 @@ const PROVIDERS = [
     accounts: async () => {
       const provider = window.XverseProviders?.BitcoinProvider;
       if (!provider || typeof provider.request !== "function") throw new Error("Xverse provider not found");
-      const out = await provider.request("getAccounts", { purposes: ["ordinals", "payment"] });
+      const out = await xverseRequest(provider, "getAccounts", { purposes: ["ordinals", "payment"] });
       const list = out?.result ?? out ?? [];
       // Xverse returns account objects ({ address, publicKey, purpose, ... }),
       // not plain strings. Keep only the active account's ordinals and payment
@@ -79,7 +101,7 @@ const PROVIDERS = [
     addresses: async () => {
       const provider = window.XverseProviders?.BitcoinProvider;
       if (!provider || typeof provider.request !== "function") throw new Error("Xverse provider not found");
-      const out = await provider.request("getAccounts", { purposes: ["ordinals", "payment"] });
+      const out = await xverseRequest(provider, "getAccounts", { purposes: ["ordinals", "payment"] });
       const list = out?.result ?? out ?? [];
       const accounts = (Array.isArray(list) ? list : []).map((entry) => (typeof entry === "string" ? { address: entry } : entry));
       const ord = accounts.find((a) => a.purpose === "ordinals") || accounts.find((a) => /^(bc|tb)1p/i.test(a.address || ""));
@@ -90,13 +112,18 @@ const PROVIDERS = [
         ordinals: { address: ord.address, pubkey: ord.publicKey || "" },
       };
     },
-    signPsbt: async (psbtBase64, { address, indices, sighashTypes } = {}) => {
+    signPsbt: async (psbtBase64, opts = {}) => {
       const provider = window.XverseProviders?.BitcoinProvider;
       if (!provider || typeof provider.request !== "function") throw new Error("Xverse provider not found");
-      const out = await provider.request("signPsbt", {
+      const signInputs = {};
+      for (const entry of signInputsFor(opts)) {
+        if (!signInputs[entry.address]) signInputs[entry.address] = [];
+        signInputs[entry.address].push(entry.index);
+      }
+      const out = await xverseRequest(provider, "signPsbt", {
         psbt: psbtBase64,
-        signInputs: { [address]: indices || [] },
-        ...(sighashTypes ? { sighashTypes } : {}),
+        signInputs,
+        ...(opts.sighashTypes ? { sighashTypes: opts.sighashTypes } : {}),
         broadcast: false,
       });
       const result = out?.result ?? out ?? {};
@@ -107,7 +134,7 @@ const PROVIDERS = [
     signMessage: async (address, message) => {
       const provider = window.XverseProviders?.BitcoinProvider;
       if (!provider || typeof provider.request !== "function") throw new Error("Xverse provider not found");
-      const out = await provider.request("signMessage", { address, message, protocol: "BIP322" });
+      const out = await xverseRequest(provider, "signMessage", { address, message, protocol: "BIP322" });
       const result = out?.result ?? out ?? {};
       const signature = result?.signature;
       if (!signature) throw new Error("Xverse did not return a signature");
@@ -147,12 +174,12 @@ const PROVIDERS = [
       const address = accounts?.[0];
       if (!address) throw new Error("OKX returned no address");
       const pubkey = typeof btc.getPublicKey === "function" ? await btc.getPublicKey() : "";
-      return singleTaproot(address, pubkey);
+      return singleAddress(address, pubkey);
     },
-    signPsbt: async (psbtBase64, { address, indices, sighashTypes } = {}) => {
+    signPsbt: async (psbtBase64, opts = {}) => {
       const btc = window.okxwallet?.bitcoin;
       if (!btc || typeof btc.signPsbt !== "function") throw new Error("OKX cannot sign PSBTs");
-      const toSignInputs = (indices || []).map((index) => ({ index, address, ...(sighashTypes ? { sighashTypes } : {}) }));
+      const toSignInputs = signInputsFor(opts);
       return await btc.signPsbt(base64ToHex(psbtBase64), { autoFinalized: false, toSignInputs });
     },
     signMessage: async (address, message) => {
@@ -199,9 +226,9 @@ const PROVIDERS = [
       const address = accounts?.[0];
       if (!address) throw new Error("TAP Wallet returned no address");
       const pubkey = typeof t.getPublicKey === "function" ? await t.getPublicKey() : "";
-      return singleTaproot(address, pubkey);
+      return singleAddress(address, pubkey);
     },
-    signPsbt: async (psbtBase64, { address, indices, sighashTypes } = {}) => {
+    signPsbt: async (psbtBase64, opts = {}) => {
       const t = window.tapprotocol;
       if (typeof t.signPsbt !== "function") throw new Error("TAP Wallet cannot sign PSBTs");
       // TAP's TransactionSigningOptions uses `inputForSigns` (not UniSat's
@@ -209,7 +236,7 @@ const PROVIDERS = [
       // is non-empty, otherwise the confirm dialog is stuck. The canonical PSBT
       // form is hex; fall back to base64 only for the mobile "Argument must be
       // a Buffer" error (some mobile builds).
-      const inputForSigns = (indices || []).map((index) => ({ index, address, ...(sighashTypes ? { sighashTypes } : {}) }));
+      const inputForSigns = signInputsFor(opts);
       const options = { autoFinalized: false, inputForSigns, toSignInputs: inputForSigns };
       try {
         return await t.signPsbt(base64ToHex(psbtBase64), options);
@@ -246,11 +273,11 @@ function okxAccounts(result) {
   return null;
 }
 
-// Wallets with a single active address can only inscribe if that address is
-// Taproot. Use it for both the seal destination and the payment source.
-function singleTaproot(address, pubkey) {
-  if (!/^(bc|tb)1p/i.test(address)) {
-    throw new Error("Switch your wallet to a Taproot (bc1p) address and reconnect.");
+// Wallets with a single active address can inscribe from a Taproot (bc1p) or
+// Native Segwit (bc1q) address. Use it for both the destination and the source.
+function singleAddress(address, pubkey) {
+  if (!/^(bc|tb)1[qp]/i.test(address)) {
+    throw new Error("Switch your wallet to a Taproot (bc1p) or Native Segwit (bc1q) address and reconnect.");
   }
   return { payment: { address, pubkey }, ordinals: { address, pubkey } };
 }
@@ -310,22 +337,32 @@ export function allWallets() {
 // injected providers are never present there; the connect flow must instead
 // guide the user into the wallet's in-app browser.
 export function isMobileDevice() {
-  if (typeof navigator !== "undefined" && navigator.maxTouchPoints > 0) return true;
-  if (typeof window !== "undefined" && "ontouchstart" in window) return true;
-  return /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent || "");
+  const ua = typeof navigator !== "undefined" ? (navigator.userAgent || "") : "";
+  const mobileUa = /Android|iPhone|iPad|iPod|Mobile/i.test(ua);
+  let coarse = false;
+  try {
+    coarse = typeof window !== "undefined" && window.matchMedia("(pointer: coarse)").matches;
+  } catch {
+    coarse = false;
+  }
+  return mobileUa && coarse;
 }
 
 export async function connectWallet(id) {
   const provider = PROVIDERS.find((entry) => entry.id === id);
   if (!provider) throw new Error("Unknown wallet");
-  // General rule: drop any stale site connection first, so the wallet returns
-  // its currently active account (the user may have switched accounts in the
-  // wallet UI). Works for every Connect entry point (home, market, dialogs).
-  if (typeof provider.disconnect === "function") {
-    try { await provider.disconnect(); } catch {}
+  // Do not disconnect before accounts(): that opens a second wallet prompt.
+  let accounts = await provider.accounts();
+  let list = (Array.isArray(accounts) ? accounts : []).map((entry) => String(entry)).filter(Boolean);
+  // A locked wallet can answer with an empty list for a moment after unlock.
+  // One short retry keeps a single Connect click enough.
+  if (!list.length) {
+    await new Promise((resolve) => setTimeout(resolve, 350));
+    accounts = await provider.accounts();
+    list = (Array.isArray(accounts) ? accounts : []).map((entry) => String(entry)).filter(Boolean);
   }
-  const accounts = await provider.accounts();
-  const list = (Array.isArray(accounts) ? accounts : []).map((entry) => String(entry)).filter(Boolean);
+  if (!list.length) throw new Error(`${provider.name} returned no account.`);
+  for (const address of list) assertMainnetAddress(address);
   // Ownership is per active address, not per wallet: keep only the active
   // account's addresses. Xverse returns the ordinals and payment addresses of
   // the active account (both kept); the other wallets return the active address
@@ -352,27 +389,151 @@ export async function getAddresses(id) {
   const provider = PROVIDERS.find((entry) => entry.id === id);
   if (!provider) throw new Error("Unknown wallet");
   if (typeof provider.addresses !== "function") throw new Error(`${provider.name} cannot provide addresses`);
-  return provider.addresses();
+  const addrs = await provider.addresses();
+  assertMainnetAddress(addrs?.payment?.address);
+  assertMainnetAddress(addrs?.ordinals?.address);
+  return addrs;
 }
 
-// Outpoints that hold an inscription, so the inscribe flow can avoid spending
-// them. UniSat and TAP Wallet use one Taproot address for everything, so their
-// funding coins can include inscriptions; they expose them locally via
-// getInscriptions. Other wallets use a separate payment address, whose coins
-// are clean.
-export async function getDirtyOutpoints(id) {
+// Xverse wraps failures as `{ status: "error" }` instead of rejecting. Treat
+// that as a failure so an empty account list is never stored.
+async function xverseRequest(provider, method, params) {
+  const out = await provider.request(method, params);
+  if (out && out.status === "error") {
+    const message = out.error?.message || out.error || "Xverse request failed";
+    throw new Error(typeof message === "string" ? message : "Xverse request failed");
+  }
+  return out;
+}
+
+// Mainnet is the default. Testnet addresses are refused unless the page was
+// opened on localhost with an explicit test network (?net=signet|testnet3|testnet4).
+function siteAllowsTestnet() {
+  try {
+    const host = location.hostname;
+    const testable = host === "localhost" || host === "127.0.0.1" || host === "[::1]";
+    if (!testable) return false;
+    const net = new URLSearchParams(location.search).get("net");
+    return net === "signet" || net === "testnet4" || net === "testnet3";
+  } catch {
+    return false;
+  }
+}
+
+function assertMainnetAddress(address) {
+  if (siteAllowsTestnet()) return;
+  const value = String(address || "");
+  if (/^(tb1|bcrt1)/i.test(value) || /^[mn2]/.test(value)) {
+    throw new Error("This site is on mainnet. Switch the wallet to a mainnet address and reconnect.");
+  }
+}
+
+let walletWatchStop = null;
+
+// UniSat, OKX, TAP and Xverse emit accountsChanged / networkChanged. The page
+// drops the saved session so a switched account is not treated as still connected.
+export function watchWallet(id, onChange) {
+  if (typeof walletWatchStop === "function") {
+    try { walletWatchStop(); } catch {}
+    walletWatchStop = null;
+  }
+  const provider = dirtyProvider(id);
+  if (!provider || typeof onChange !== "function") return () => {};
+  const onAccounts = (payload) => { try { onChange("accountsChanged", payload); } catch {} };
+  const onNetwork = (payload) => { try { onChange("networkChanged", payload); } catch {} };
+  const subscriptions = [];
+  const listen = (target) => {
+    if (!target || typeof target.on !== "function") return;
+    try { target.on("accountsChanged", onAccounts); subscriptions.push(() => target.removeListener?.("accountsChanged", onAccounts)); } catch {}
+    try { target.on("networkChanged", onNetwork); subscriptions.push(() => target.removeListener?.("networkChanged", onNetwork)); } catch {}
+  };
+  listen(provider);
+  if (id === "xverse") listen(window.XverseProviders);
+  walletWatchStop = () => {
+    for (const stop of subscriptions) {
+      try { stop(); } catch {}
+    }
+  };
+  return walletWatchStop;
+}
+
+// Outpoints that hold an inscription, so the inscribe flow never spends them.
+// Works for any wallet: UniSat/TAP/OKX expose getInscriptions directly;
+// Xverse/Leather may expose it via request(). The server-side index
+// (fetchInscribedOutpoints) is an additional layer in the inscribe flow.
+function addDirtyItem(dirty, item) {
+  const utxo = item?.utxo;
+  if (utxo?.txid && Number.isInteger(utxo.vout)) {
+    dirty.add(`${utxo.txid}:${utxo.vout}`);
+    return;
+  }
+  // UniSat returns `output: "<txid>:<vout>"` (and `location: "<txid>:<vout>:<offset>"`).
+  const out = typeof item?.output === "string" ? item.output : "";
+  const parts = out.split(":");
+  if (parts.length === 2 && /^[0-9a-f]{64}$/i.test(parts[0]) && /^\d+$/.test(parts[1])) {
+    dirty.add(`${parts[0]}:${parts[1]}`);
+    return;
+  }
+  const loc = typeof item?.location === "string" ? item.location : "";
+  const lp = loc.split(":");
+  if (lp.length >= 2 && /^[0-9a-f]{64}$/i.test(lp[0]) && /^\d+$/.test(lp[1])) {
+    dirty.add(`${lp[0]}:${lp[1]}`);
+  }
+}
+
+function dirtyProvider(id) {
+  if (id === "unisat") return window.unisat;
+  if (id === "tap") return window.tapprotocol;
+  if (id === "okx") return window.okxwallet?.bitcoin;
+  if (id === "xverse") return window.XverseProviders?.BitcoinProvider;
+  if (id === "leather") return window.LeatherProvider;
+  return null;
+}
+
+async function readInscriptions(provider, cursor, size, id) {
+  if (id === "xverse" && typeof provider.request === "function") {
+    const out = await xverseRequest(provider, "ord_getInscriptions", { offset: cursor, limit: size });
+    return out?.result ?? out;
+  }
+  if (typeof provider.getInscriptions === "function") {
+    return await provider.getInscriptions(cursor, size);
+  }
+  if (typeof provider.request === "function") {
+    try {
+      const out = await provider.request("getInscriptions", { cursor, size });
+      if (out && out.status === "error") return null;
+      return out?.result ?? out;
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
+export async function getDirtyOutpoints(id, { strict = false } = {}) {
   const dirty = new Set();
-  const provider = id === "unisat" ? window.unisat : id === "tap" ? window.tapprotocol : null;
-  if (!provider || typeof provider.getInscriptions !== "function") return dirty;
+  const provider = dirtyProvider(id);
+  if (!provider) {
+    if (strict) throw new Error("This wallet does not expose its inscriptions.");
+    return dirty;
+  }
+  if (typeof provider.getInscriptions !== "function" && typeof provider.request !== "function") {
+    if (strict) throw new Error("This wallet does not expose its inscriptions.");
+    return dirty;
+  }
   let cursor = 0;
   for (let guard = 0; guard < 100; guard += 1) {
-    const page = await provider.getInscriptions(cursor, 100);
-    const list = Array.isArray(page?.list) ? page.list : [];
-    for (const item of list) {
-      const txid = item?.utxo?.txid;
-      const vout = item?.utxo?.vout;
-      if (txid && Number.isInteger(vout)) dirty.add(`${txid}:${vout}`);
+    const page = await readInscriptions(provider, cursor, 100, id);
+    if (page == null) {
+      if (strict) throw new Error("Could not read the wallet's inscriptions.");
+      break;
     }
+    const list = Array.isArray(page?.list)
+      ? page.list
+      : Array.isArray(page?.inscriptions)
+        ? page.inscriptions
+        : Array.isArray(page) ? page : [];
+    for (const item of list) addDirtyItem(dirty, item);
     if (list.length < 100) break;
     cursor += list.length;
   }

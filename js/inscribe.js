@@ -39,7 +39,7 @@ const NETWORKS = {
     ord: "https://ordinals.com",
   },
   testnet4: { mempools: ["https://mempool.space/testnet4/api"], ord: "" },
-  testnet3: { mempools: ["https://mempool.space/testnet/api"], ord: "" },
+  testnet3: { mempools: ["https://mempool.space/testnet/api", "https://blockstream.info/testnet/api"], ord: "" },
   signet: { mempools: ["https://mempool.space/signet/api"], ord: "" },
 };
 
@@ -99,10 +99,18 @@ function xonly(pubkeyHex) {
   throw new Error("The wallet did not return a usable public key.");
 }
 
+// Nested SegWit (P2SH-P2WPKH, addresses starting with 3). The PSBT needs the
+// witness-program redeem script or the wallet cannot sign the input.
+function p2shRedeemScript(btc, pubkeyHex, net) {
+  const hex = String(pubkeyHex || "").replace(/^0x/, "");
+  if (hex.length !== 66) throw new Error("A compressed public key is required to spend a P2SH address.");
+  return btc.p2wpkh(fromHex(hex), net).script;
+}
+
 // Conservative commit vsize estimate. Overestimating is safe (the change output
 // absorbs the difference); underestimating would underpay the fee.
 function estimateCommitVsize(nIn, payType, hasChange, extraOut = 0) {
-  const inSize = payType === "tr" ? 58 : 68;
+  const inSize = payType === "tr" ? 58 : payType === "wpkh" ? 68 : payType === "sh" ? 91 : payType === "pkh" ? 148 : 68;
   const commitOut = 43; // P2TR output to the reveal address
   const changeOut = payType === "tr" ? 43 : 31;
   const base = 11 + nIn * inSize + commitOut + (hasChange ? changeOut : 0) + extraOut;
@@ -113,7 +121,7 @@ function estimateCommitVsize(nIn, payType, hasChange, extraOut = 0) {
 // `cpfp` is given (the commit spends an unconfirmed coin), the commit fee is
 // raised so the parent+commit package reaches the target fee rate.
 function selectCoins(utxos, commitValue, rate, payType, extraOut = 0, cpfp = null) {
-  const sorted = [...utxos].sort((a, b) => b.value - a.value);
+  const sorted = [...utxos].filter((u) => Number(u.value) > 1000).sort((a, b) => b.value - a.value);
   const selected = [];
   let total = 0n;
   for (const utxo of sorted) {
@@ -134,12 +142,12 @@ function selectCoins(utxos, commitValue, rate, payType, extraOut = 0, cpfp = nul
 // Build and sign the reveal transaction (signed by the temp key, not the wallet).
 // Output 0 is the seal; output 1 is change back to the user's payment address,
 // which the wallet can spend later for CPFP (funds never leave the user).
-function buildRevealTx({ btc, customScripts, revealPayment, tempPriv, commitTxid, commitValue, inscriptionValue, inscriptionCount = 1, cpfpChange, changeAddress, ordinalsAddress, net }) {
-  const tx = new btc.Transaction({ customScripts });
+function buildRevealTx({ btc, customScripts, revealPayment, tempPriv, commitTxid, commitVout = 0, commitValue, inscriptionValue, inscriptionCount = 1, cpfpChange, changeAddress, ordinalsAddress, net, lockTime = 0, nextCommit = null }) {
+  const tx = new btc.Transaction({ customScripts, lockTime: Number(lockTime) || 0 });
   tx.addInput({
     ...revealPayment,
     txid: commitTxid,
-    index: 0,
+    index: Number(commitVout) || 0,
     sequence: 0xfffffffd,
     witnessUtxo: { script: revealPayment.script, amount: commitValue },
   });
@@ -149,10 +157,36 @@ function buildRevealTx({ btc, customScripts, revealPayment, tempPriv, commitTxid
   for (let index = 0; index < count; index += 1) {
     tx.addOutputAddress(ordinalsAddress, inscriptionValue, net);
   }
-  tx.addOutputAddress(changeAddress, cpfpChange, net);
+  if (nextCommit) {
+    tx.addOutput({ script: nextCommit.script, amount: nextCommit.value });
+  } else if (cpfpChange >= DUST) {
+    tx.addOutputAddress(changeAddress, cpfpChange, net);
+  }
   tx.sign(tempPriv, undefined, new Uint8Array(32));
   tx.finalize();
   return tx;
+}
+
+// Normalize a plan's contents into [{ body, encoding, contentType }]. Supports
+// a single text, a text array, a single binary (contentBase64), or a binary
+// array (contentsBase64) with optional per-item encodings/types.
+function planItems(plan) {
+  const encodings = Array.isArray(plan.contentEncodings) ? plan.contentEncodings : null;
+  const types = Array.isArray(plan.contentTypes) ? plan.contentTypes : null;
+  const singleEncoding = plan.contentEncoding || "";
+  const singleType = plan.contentType || "text/plain;charset=utf-8";
+  if (Array.isArray(plan.contentsBase64) && plan.contentsBase64.length) {
+    return plan.contentsBase64.map((b64, i) => ({
+      body: b64decode(b64),
+      encoding: encodings ? (encodings[i] || "") : singleEncoding,
+      contentType: types ? (types[i] || singleType) : singleType,
+    }));
+  }
+  if (typeof plan.contentBase64 === "string" && plan.contentBase64.length) {
+    return [{ body: b64decode(plan.contentBase64), encoding: singleEncoding, contentType: singleType }];
+  }
+  const list = Array.isArray(plan.contents) && plan.contents.length ? plan.contents.map(String) : [String(plan.content ?? "")];
+  return list.map((text) => ({ body: enc.encode(text), encoding: singleEncoding, contentType: singleType }));
 }
 
 // Phase 1: build the unsigned commit PSBT and the plan needed to build the
@@ -160,6 +194,11 @@ function buildRevealTx({ btc, customScripts, revealPayment, tempPriv, commitTxid
 export async function planInscription({
   content,
   contents,
+  contentBase64 = "",
+  contentsBase64 = null,
+  contentEncodings = null,
+  contentTypes = null,
+  contentEncoding = "",
   contentType = "text/plain;charset=utf-8",
   paymentAddress,
   paymentPubkey,
@@ -170,20 +209,38 @@ export async function planInscription({
   utxos,
   network = "mainnet",
   cpfp = null,
+  lockTime = 0,
 }) {
   const { btc, p2tr_ord_reveal, OutOrdinalReveal } = await engine();
   const net = netOf(btc, network);
   const customScripts = [OutOrdinalReveal];
 
-  // One commit/reveal for one or many seals. Each inscription gets its own
-  // postage output and a pointer to that output's first sat.
-  const list = Array.isArray(contents) && contents.length ? contents.map(String) : [String(content)];
-  const count = list.length;
+  // One commit/reveal for one or many inscriptions. Each inscription gets its
+  // own postage output and a pointer to that output's first sat.
+  const binary = typeof contentBase64 === "string" && contentBase64.length > 0;
+  const binaryBatch = Array.isArray(contentsBase64) && contentsBase64.length > 0;
+  const list = binary || binaryBatch
+    ? []
+    : Array.isArray(contents) && contents.length ? contents.map(String) : [String(content)];
+  const items = binaryBatch
+    ? contentsBase64.map((b64, i) => ({
+        body: b64decode(b64),
+        encoding: Array.isArray(contentEncodings) ? (contentEncodings[i] || "") : contentEncoding,
+        contentType: Array.isArray(contentTypes) ? (contentTypes[i] || contentType) : contentType,
+      }))
+    : binary
+      ? [{ body: b64decode(contentBase64), encoding: contentEncoding, contentType }]
+      : list.map((text) => ({ body: enc.encode(text), encoding: contentEncoding, contentType }));
+  const count = items.length;
   const inscriptionValue = INSCRIPTION_VALUE;
   const cpfpChange = CPFP_CHANGE;
-  const inscriptions = list.map((text, index) => ({
-    tags: { contentType, pointer: BigInt(index) * inscriptionValue },
-    body: enc.encode(text),
+  const inscriptions = items.map((item, index) => ({
+    tags: {
+      contentType: item.contentType,
+      ...(item.encoding ? { contentEncoding: item.encoding } : {}),
+      pointer: BigInt(index) * inscriptionValue,
+    },
+    body: item.body,
   }));
   const tempPriv = btc.utils.randomPrivateKeyBytes();
   const tempPub = btc.utils.pubSchnorr(tempPriv);
@@ -194,9 +251,9 @@ export async function planInscription({
   // Dry-run the reveal to measure its vsize (independent of the amounts).
   const dry = buildRevealTx({
     btc, customScripts, revealPayment, tempPriv,
-    commitTxid: "00".repeat(32), commitValue: 10000n,
+    commitTxid: "00".repeat(32), commitValue: inscriptionValue * BigInt(count) + cpfpChange + 10000n,
     inscriptionValue, inscriptionCount: count, cpfpChange, changeAddress: paymentAddress,
-    ordinalsAddress, net,
+    ordinalsAddress, net, lockTime,
   });
   const revealVsize = dry.vsize;
   const revealFee = BigInt(Math.ceil(revealVsize * rate));
@@ -217,6 +274,7 @@ export async function planInscription({
   const payScript = btc.OutScript.encode(payDec);
   const payType = payDec.type;
   const tapInternalKey = payType === "tr" ? xonly(paymentPubkey) : undefined;
+  const redeemScript = payType === "sh" ? p2shRedeemScript(btc, paymentPubkey, net) : undefined;
 
   const { selected, total, fee: commitFee } = selectCoins(utxos, commitValue + projectFee, rate, payType, extraOut, cpfp);
 
@@ -228,19 +286,38 @@ export async function planInscription({
       sequence: 0xfffffffd,
       witnessUtxo: { script: payScript, amount: BigInt(utxo.value) },
       ...(tapInternalKey ? { tapInternalKey } : {}),
+      ...(redeemScript ? { redeemScript } : {}),
     });
   }
   commit.addOutputAddress(revealPayment.address, commitValue, net);
   if (projectFee > 0n) commit.addOutputAddress(feeAddress, projectFee, net);
   let change = total - commitValue - projectFee - commitFee;
-  if (change >= DUST) commit.addOutputAddress(paymentAddress, change, net);
+  const changeDust = BigInt(dustForAddress(paymentAddress));
+  if (change >= changeDust) commit.addOutputAddress(paymentAddress, change, net);
   else change = 0n;
 
+  // The exact outputs the wallet is asked to sign. finalizeCommit compares the
+  // signed transaction against this list so a wallet cannot add a hidden output.
+  const commitOutputs = [
+    { address: revealPayment.address, value: commitValue.toString() },
+    ...(projectFee > 0n ? [{ address: feeAddress, value: projectFee.toString() }] : []),
+    ...(change > 0n ? [{ address: paymentAddress, value: change.toString() }] : []),
+  ];
+
   return {
-    content: list[0],
-    contents: list,
+    content: binary || binaryBatch ? "" : list[0],
+    contents: binary || binaryBatch ? [] : list,
+    ...(binaryBatch
+      ? {
+          contentsBase64,
+          ...(Array.isArray(contentEncodings) ? { contentEncodings } : {}),
+          ...(Array.isArray(contentTypes) ? { contentTypes } : {}),
+        }
+      : binary ? { contentBase64 } : {}),
+    ...(contentEncoding ? { contentEncoding } : {}),
     contentType,
     network,
+    feeRate: rate,
     tempPrivHex: toHex(tempPriv),
     tempPubHex: toHex(tempPub),
     commitValue: commitValue.toString(),
@@ -250,6 +327,7 @@ export async function planInscription({
     inscriptionCount: count,
     inscriptionValueTotal: inscriptionTotal.toString(),
     cpfpChange: cpfpChange.toString(),
+    lockTime: Number(lockTime) || 0,
     revealFee: revealFee.toString(),
     revealVsize,
     inputCount: selected.length,
@@ -258,6 +336,7 @@ export async function planInscription({
     paymentAddress,
     paymentPubkey: paymentPubkey || "",
     commitAddress: revealPayment.address,
+    commitOutputs,
     commitPsbtBase64: b64encode(commit.toPSBT(0)),
     createdAt: Date.now(),
   };
@@ -267,30 +346,58 @@ async function sha256(bytes) {
   return new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
 }
 
+// Compare the signed transaction outputs with the planned commit outputs. A
+// wallet that adds or changes an output (e.g. a hidden fee) is rejected before
+// anything is broadcast.
+function verifyOutputs(list, plan, btc, net) {
+  if (!plan || !Array.isArray(plan.commitOutputs) || !plan.commitOutputs.length) return;
+  const actual = (list || []).map((out) => {
+    let address = "";
+    try {
+      address = btc.Address(net).encode(btc.OutScript.decode(out.script));
+    } catch {
+      address = "";
+    }
+    return { address, value: String(out.value ?? out.amount ?? "") };
+  });
+  const expected = plan.commitOutputs.map((out) => ({ address: out.address, value: String(out.value) }));
+  const key = (out) => `${out.address}|${out.value}`;
+  if (actual.length !== expected.length || actual.some((out, index) => key(out) !== key(expected[index]))) {
+    throw new Error("The signed transaction outputs do not match the plan. Aborting to avoid a hidden fee.");
+  }
+}
+
 // Phase 2: after the wallet signs the commit PSBT, finalize it and read its txid.
 // Some wallets (e.g. Leather mobile) return the finalized raw transaction
 // instead of a PSBT, so fall back to computing the txid from the raw tx.
-export async function finalizeCommit(signedPsbt) {
+export async function finalizeCommit(signedPsbt, plan = null) {
   const { btc } = await engine();
   const bytes = typeof signedPsbt === "string"
     ? (isHex(signedPsbt) ? fromHex(signedPsbt) : b64decode(signedPsbt))
     : signedPsbt;
+  const net = netOf(btc, plan?.network || "mainnet");
+  let tx = null;
   try {
-    const tx = btc.Transaction.fromPSBT(bytes, { allowUnknownInputs: true, allowUnknownOutputs: true });
+    tx = btc.Transaction.fromPSBT(bytes, { allowUnknownInputs: true, allowUnknownOutputs: true });
     try {
       tx.finalize();
     } catch {
       // Already finalized by the wallet; extract() below will still work.
     }
-    return { hex: toHex(tx.extract()), txid: tx.id };
   } catch {
-    // Raw transaction fallback: txid = sha256d(non-witness serialization).
-    const decoded = btc.RawTx.decode(bytes);
-    const nonWitness = btc.RawTx.encode({ ...decoded, segwitFlag: false, witnesses: [] });
-    const h1 = await sha256(nonWitness);
-    const h2 = await sha256(h1);
-    return { hex: toHex(bytes), txid: toHex(h2.reverse()) };
+    tx = null;
   }
+  if (tx) {
+    verifyOutputs(tx.outputs, plan, btc, net);
+    return { hex: toHex(tx.extract()), txid: tx.id };
+  }
+  // Raw transaction fallback: txid = sha256d(non-witness serialization).
+  const decoded = btc.RawTx.decode(bytes);
+  verifyOutputs(decoded.vout || [], plan, btc, net);
+  const nonWitness = btc.RawTx.encode({ ...decoded, segwitFlag: false, witnesses: [] });
+  const h1 = await sha256(nonWitness);
+  const h2 = await sha256(h1);
+  return { hex: toHex(bytes), txid: toHex(h2.reverse()) };
 }
 
 // Phase 3: build and sign the reveal, now that the commit txid is known.
@@ -300,26 +407,30 @@ export async function buildReveal(plan, commitTxid) {
   const customScripts = [OutOrdinalReveal];
   const tempPub = fromHex(plan.tempPubHex);
   const tempPriv = fromHex(plan.tempPrivHex);
-  const list = Array.isArray(plan.contents) && plan.contents.length ? plan.contents : [plan.content];
+  const items = planItems(plan);
   const inscriptionValue = BigInt(plan.inscriptionValue);
-  const inscriptions = list.map((text, index) => ({
-    tags: { contentType: plan.contentType, pointer: BigInt(index) * inscriptionValue },
-    body: enc.encode(text),
+  const inscriptions = items.map((item, index) => ({
+    tags: {
+      contentType: item.contentType,
+      ...(item.encoding ? { contentEncoding: item.encoding } : {}),
+      pointer: BigInt(index) * inscriptionValue,
+    },
+    body: item.body,
   }));
   const revealPayment = btc.p2tr(undefined, p2tr_ord_reveal(tempPub, inscriptions), net, false, customScripts);
   const commitValue = BigInt(plan.commitValue);
   const cpfpChange = BigInt(plan.cpfpChange);
-
   const tx = buildRevealTx({
     btc, customScripts, revealPayment, tempPriv,
-    commitTxid, commitValue, inscriptionValue, inscriptionCount: list.length, cpfpChange,
+    commitTxid, commitVout: plan.commitVout || 0, commitValue, inscriptionValue, inscriptionCount: items.length, cpfpChange,
     changeAddress: plan.paymentAddress, ordinalsAddress: plan.ordinalsAddress, net,
+    lockTime: plan.lockTime || 0,
   });
   return {
     hex: toHex(tx.extract()),
     txid: tx.id,
     vsize: tx.vsize,
-    fee: (commitValue - inscriptionValue * BigInt(list.length) - cpfpChange).toString(),
+    fee: (commitValue - inscriptionValue * BigInt(items.length) - cpfpChange).toString(),
   };
 }
 
@@ -332,29 +443,33 @@ export async function bumpReveal(plan, commitTxid, feeRate) {
   const customScripts = [OutOrdinalReveal];
   const tempPub = fromHex(plan.tempPubHex);
   const tempPriv = fromHex(plan.tempPrivHex);
-  const list = Array.isArray(plan.contents) && plan.contents.length ? plan.contents : [plan.content];
+  const items = planItems(plan);
   const inscriptionValue = BigInt(plan.inscriptionValue);
-  const inscriptions = list.map((text, index) => ({
-    tags: { contentType: plan.contentType, pointer: BigInt(index) * inscriptionValue },
-    body: enc.encode(text),
+  const inscriptions = items.map((item, index) => ({
+    tags: {
+      contentType: item.contentType,
+      ...(item.encoding ? { contentEncoding: item.encoding } : {}),
+      pointer: BigInt(index) * inscriptionValue,
+    },
+    body: item.body,
   }));
   const revealPayment = btc.p2tr(undefined, p2tr_ord_reveal(tempPub, inscriptions), net, false, customScripts);
   const commitValue = BigInt(plan.commitValue);
   const rate = Math.max(1, Math.min(10000, Number(feeRate) || 1));
   const probe = buildRevealTx({
     btc, customScripts, revealPayment, tempPriv,
-    commitTxid, commitValue, inscriptionValue, inscriptionCount: list.length,
+    commitTxid, commitValue, inscriptionValue, inscriptionCount: items.length,
     cpfpChange: CPFP_CHANGE, changeAddress: plan.paymentAddress,
-    ordinalsAddress: plan.ordinalsAddress, net,
+    ordinalsAddress: plan.ordinalsAddress, net, lockTime: plan.lockTime || 0,
   });
   const revealFee = BigInt(Math.ceil(probe.vsize * rate));
-  const cpfp = commitValue - inscriptionValue * BigInt(list.length) - revealFee;
+  const cpfp = commitValue - inscriptionValue * BigInt(items.length) - revealFee;
   if (cpfp < DUST) throw new Error("The commit output is too small for this fee; use CPFP instead.");
   const tx = buildRevealTx({
     btc, customScripts, revealPayment, tempPriv,
-    commitTxid, commitValue, inscriptionValue, inscriptionCount: list.length,
+    commitTxid, commitVout: plan.commitVout || 0, commitValue, inscriptionValue, inscriptionCount: items.length,
     cpfpChange: cpfp, changeAddress: plan.paymentAddress,
-    ordinalsAddress: plan.ordinalsAddress, net,
+    ordinalsAddress: plan.ordinalsAddress, net, lockTime: plan.lockTime || 0,
   });
   return { hex: toHex(tx.extract()), txid: tx.id, vsize: tx.vsize, fee: revealFee.toString() };
 }
@@ -469,6 +584,147 @@ export async function buildDonationPsbt({ paymentAddress, paymentPubkey, utxos, 
   return { psbtBase64: b64encode(tx.toPSBT(0)), inputCount: 1, fee: fee.toString(), amount: amount.toString() };
 }
 
+// Conservative input/output vsize estimates for the reclaim flows. They match
+// the sizes used by the inscription builders (P2TR keypath, P2WPKH, P2SH-P2WPKH,
+// P2PKH). Used both for the UI preview and for the fee calculation.
+export function inputVsizeForAddress(address) {
+  if (/^(bc|tb)1p/i.test(address)) return 58;
+  if (/^(bc|tb)1q/i.test(address)) return 68;
+  if (/^[23]/i.test(address)) return 91;
+  return 148;
+}
+
+export function outputVsizeForAddress(address) {
+  if (/^(bc|tb)1p/i.test(address)) return 43;
+  if (/^(bc|tb)1q/i.test(address)) return 31;
+  if (/^[23]/i.test(address)) return 32;
+  return 34;
+}
+
+// Dust limits by output script (sats). P2TR 330, P2WPKH 294, P2SH 540, P2PKH 546.
+export function dustForAddress(address) {
+  const value = String(address || "");
+  if (/^(bc|tb|bcrt)1p/i.test(value)) return 330;
+  if (/^(bc|tb|bcrt)1q/i.test(value)) return 294;
+  if (/^[32mn]/.test(value)) return /^[32]/.test(value) ? 540 : 546;
+  return 546;
+}
+
+// Reclaim: split a padded UTXO that carries one inscription at offset 0.
+// Output 0 keeps the inscription on 546 sats at the ordinals address (FIFO);
+// output 1 returns the clean sats to the payment address.
+export async function buildSplitPaddingPsbt({ utxo, ownerAddress, ownerPubkey, ordinalsAddress, paymentAddress, feeRate, network = "mainnet" }) {
+  const { btc } = await engine();
+  const net = netOf(btc, network);
+  const rate = Math.max(1, Math.min(10000, Number(feeRate) || 1));
+  const value = BigInt(utxo.value);
+  if (value <= INSCRIPTION_VALUE) throw new Error("This UTXO has no sats to split off.");
+  const ownerDec = btc.Address(net).decode(ownerAddress);
+  const ownerScript = btc.OutScript.encode(ownerDec);
+  const tapInternalKey = ownerDec.type === "tr" ? xonly(ownerPubkey) : undefined;
+  const redeemScript = ownerDec.type === "sh" ? p2shRedeemScript(btc, ownerPubkey, net) : undefined;
+  const vsize = 11 + inputVsizeForAddress(ownerAddress) + outputVsizeForAddress(ordinalsAddress) + outputVsizeForAddress(paymentAddress);
+  const fee = BigInt(Math.ceil(vsize * rate));
+  const recovered = value - INSCRIPTION_VALUE - fee;
+  const recoveredDust = BigInt(dustForAddress(paymentAddress));
+  const postageDust = BigInt(dustForAddress(ordinalsAddress));
+  if (INSCRIPTION_VALUE < postageDust) throw new Error("The postage is below the dust limit of the ordinals address.");
+  if (recovered < recoveredDust) throw new Error("Not enough sats to split after the fee. Lower the fee rate or use a larger UTXO.");
+  const tx = new btc.Transaction();
+  tx.addInput({
+    txid: utxo.txid,
+    index: Number(utxo.vout),
+    sequence: 0xfffffffd,
+    witnessUtxo: { script: ownerScript, amount: value },
+    ...(tapInternalKey ? { tapInternalKey } : {}),
+    ...(redeemScript ? { redeemScript } : {}),
+  });
+  tx.addOutputAddress(ordinalsAddress, INSCRIPTION_VALUE, net);
+  tx.addOutputAddress(paymentAddress, recovered, net);
+  const outputs = [
+    { address: ordinalsAddress, value: INSCRIPTION_VALUE.toString() },
+    { address: paymentAddress, value: recovered.toString() },
+  ];
+  return {
+    psbtBase64: b64encode(tx.toPSBT(0)),
+    inputCount: 1,
+    vsize,
+    fee: fee.toString(),
+    postage: INSCRIPTION_VALUE.toString(),
+    recovered: recovered.toString(),
+    value: value.toString(),
+    outputs,
+    network,
+  };
+}
+
+// Reclaim: consolidate many UTXOs into one clean output at the payment address.
+// Each input carries its own address/pubkey so a PSBT can mix payment and
+// ordinals coins; the wallet signs every input.
+export async function buildConsolidatePsbt({ inputs, paymentAddress, feeRate, network = "mainnet", junkAddress = "", outputs: planned = null }) {
+  const { btc } = await engine();
+  const net = netOf(btc, network);
+  const rate = Math.max(1, Math.min(10000, Number(feeRate) || 1));
+  if (!Array.isArray(inputs) || !inputs.length) throw new Error("Select at least one UTXO to consolidate.");
+  if (!Array.isArray(planned) || !planned.length) throw new Error("Missing output plan.");
+  let total = 0n;
+  let inVsize = 0;
+  const prepared = [];
+  for (const input of inputs) {
+    const value = BigInt(input.value);
+    if (value <= 0n) throw new Error("Invalid UTXO value.");
+    const dec = btc.Address(net).decode(input.address);
+    const script = btc.OutScript.encode(dec);
+    const tapInternalKey = dec.type === "tr" ? xonly(input.pubkey) : undefined;
+    const redeemScript = dec.type === "sh" ? p2shRedeemScript(btc, input.pubkey, net) : undefined;
+    prepared.push({ ...input, value, script, tapInternalKey, redeemScript });
+    total += value;
+    inVsize += inputVsizeForAddress(input.address);
+  }
+  const outputs = [];
+  let spent = 0n;
+  let outVsize = 0;
+  for (const item of planned) {
+    const value = BigInt(item.value);
+    const junk = item.kind === "junk";
+    const address = junk ? junkAddress : paymentAddress;
+    if (!address) throw new Error(junk ? "A quarantine address is required." : "The payment address is missing.");
+    if (value < BigInt(dustForAddress(address))) throw new Error("An output would be below dust.");
+    outputs.push({ address, value: value.toString(), kind: junk ? "junk" : "clean" });
+    spent += value;
+    outVsize += outputVsizeForAddress(address);
+  }
+  const fee = total - spent;
+  const vsize = 11 + inVsize + outVsize;
+  const minFee = BigInt(Math.ceil(vsize * rate));
+  if (fee < minFee) throw new Error("The planned fee is below the selected rate.");
+  const clean = outputs.filter((item) => item.kind === "clean").reduce((sum, item) => sum + BigInt(item.value), 0n);
+  const junk = outputs.filter((item) => item.kind === "junk").reduce((sum, item) => sum + BigInt(item.value), 0n);
+  const tx = new btc.Transaction();
+  for (const input of prepared) {
+    tx.addInput({
+      txid: input.txid,
+      index: Number(input.vout),
+      sequence: 0xfffffffd,
+      witnessUtxo: { script: input.script, amount: input.value },
+      ...(input.tapInternalKey ? { tapInternalKey: input.tapInternalKey } : {}),
+      ...(input.redeemScript ? { redeemScript: input.redeemScript } : {}),
+    });
+  }
+  for (const output of outputs) tx.addOutputAddress(output.address, BigInt(output.value), net);
+  return {
+    psbtBase64: b64encode(tx.toPSBT(0)),
+    inputCount: prepared.length,
+    vsize,
+    fee: fee.toString(),
+    total: total.toString(),
+    output: clean.toString(),
+    junk: junk.toString(),
+    outputs,
+    network,
+  };
+}
+
 // --- network helpers ---
 
 // Read a pending transaction's fee and vsize, for CPFP when the commit spends
@@ -492,37 +748,57 @@ export async function fetchTxInfo(txid, network = "mainnet") {
   throw new Error(`Could not read the pending transaction (${network}, ${txid}): ${lastError?.message || "network error"}`);
 }
 
+// Whether a transaction output has been spent (mempool or chain). Returns null
+// if no source could be reached.
+export async function fetchOutspend(txid, vout, network = "mainnet") {
+  const { mempools } = netConfig(network);
+  const read = async (base) => {
+    const res = await fetch(`${base}/tx/${encodeURIComponent(txid)}/outspend/${Number(vout)}`, { signal: AbortSignal.timeout(15000) });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return await res.json();
+  };
+  try {
+    return await Promise.any(mempools.map(read));
+  } catch {
+    return null;
+  }
+}
+
 // Fetch UTXOs for an address from the first reachable mempool. By default only
 // confirmed coins are returned; pass { includeUnconfirmed: true } to also see
 // pending ones (used by the adapter test page).
-export async function fetchUtxos(address, network = "mainnet", { includeUnconfirmed = false } = {}) {
+export async function fetchUtxos(address, network = "mainnet", { includeUnconfirmed = false, limit = 200 } = {}) {
   const { mempools } = netConfig(network);
-  let lastError;
-  for (const base of mempools) {
-    try {
-      const res = await fetch(`${base}/address/${encodeURIComponent(address)}/utxo`);
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const list = await res.json();
-      return (Array.isArray(list) ? list : [])
-        .filter((u) => includeUnconfirmed || u?.status?.confirmed)
-        .map((u) => ({ txid: u.txid, vout: u.vout, value: u.value, confirmed: !!u?.status?.confirmed }))
-        // An address can hold thousands of coins (e.g. an ordinals address).
-        // Keep the largest ones: enough to fund the commit, and few enough that
-        // the inscription check stays quick.
-        .sort((a, b) => b.value - a.value)
-        .slice(0, 200);
-    } catch (error) {
-      lastError = error;
-    }
+  const read = async (base) => {
+    const res = await fetch(`${base}/address/${encodeURIComponent(address)}/utxo`, { signal: AbortSignal.timeout(30000) });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const list = await res.json();
+    return Array.isArray(list) ? list : [];
+  };
+  let list;
+  try {
+    list = await Promise.any(mempools.map(read));
+  } catch (error) {
+    const reasons = Array.isArray(error?.errors)
+      ? error.errors.map((entry) => entry?.message).filter(Boolean).join("; ")
+      : error?.message || "network error";
+    throw new Error(`Could not read the wallet's coins (${network}, ${address}): ${reasons || "network error"}`);
   }
-  throw new Error(`Could not read the wallet's coins (${network}, ${address}): ${lastError?.message || "network error"}`);
+  const mapped = list
+    .filter((u) => includeUnconfirmed || u?.status?.confirmed)
+    .map((u) => ({ txid: u.txid, vout: u.vout, value: u.value, confirmed: !!u?.status?.confirmed }))
+    // An address can hold thousands of coins (e.g. an ordinals address).
+    // Keep the largest ones: enough to fund the commit, and few enough that
+    // the inscription check stays quick. Pass limit: 0 to get every coin.
+    .sort((a, b) => b.value - a.value);
+  return limit > 0 ? mapped.slice(0, limit) : mapped;
 }
 
 // Server-side cross-check: the outpoints of an address that carry inscriptions,
 // read from the UniSat index through our own proxy (/api/unisat/...). Mainnet
 // only. Best-effort: if the proxy is unreachable it returns an empty set and the
 // caller falls back to the local wallet filter.
-export async function fetchInscribedOutpoints(address) {
+export async function fetchInscribedOutpoints(address, { strict = false } = {}) {
   const out = new Set();
   const base = `/api/unisat/v1/indexer/address/${encodeURIComponent(address)}/inscription-utxo-data`;
   let cursor = 0;
@@ -530,9 +806,17 @@ export async function fetchInscribedOutpoints(address) {
     let data;
     try {
       const res = await fetch(`${base}?cursor=${cursor}&size=100`, { signal: AbortSignal.timeout(15000) });
-      if (!res.ok) break;
+      if (!res.ok) {
+        if (strict) throw new Error(`Inscription index HTTP ${res.status}`);
+        break;
+      }
       data = await res.json();
-    } catch {
+    } catch (error) {
+      if (strict) throw error;
+      break;
+    }
+    if (!data?.data || typeof data.data !== "object") {
+      if (strict) throw new Error("Inscription index returned an invalid response");
       break;
     }
     const list = Array.isArray(data?.data?.utxo) ? data.data.utxo : [];
@@ -653,6 +937,7 @@ export async function broadcast(rawHex, network = "mainnet") {
         method: "POST",
         headers: { "Content-Type": "text/plain" },
         body: rawHex,
+        signal: AbortSignal.timeout(20000),
       });
       const text = (await res.text()).trim();
       if (res.ok) return text;
@@ -664,6 +949,29 @@ export async function broadcast(rawHex, network = "mainnet") {
     }
   }
   throw new Error(`Broadcast failed: ${lastError?.message || "network error"}`);
+}
+
+// Broadcast to every mempool at once and return the first acceptance.
+export async function broadcastFast(rawHex, network = "mainnet") {
+  const { mempools } = netConfig(network);
+  const send = async (base) => {
+    const res = await fetch(`${base}/tx`, {
+      method: "POST",
+      headers: { "Content-Type": "text/plain" },
+      body: rawHex,
+      signal: AbortSignal.timeout(20000),
+    });
+    const text = (await res.text()).trim();
+    if (res.ok) return text;
+    if (/already|txn-already-known|already in block chain/i.test(text)) return text;
+    throw new Error(text || `HTTP ${res.status}`);
+  };
+  try {
+    return await Promise.any(mempools.map(send));
+  } catch (error) {
+    const first = error?.errors?.[0];
+    throw new Error(`Broadcast failed: ${first?.message || error?.message || "network error"}`);
+  }
 }
 
 // --- local persistence (survives a page reload; not device loss) ---

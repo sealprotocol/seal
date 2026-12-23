@@ -1,7 +1,7 @@
 import { bitmapSvg, logTxSize } from "./bitmap.js?v=7";
 import { figureBits, glyphSvg } from "./glyph.js?v=11";
-import { allWallets, availableWallets, clearConnection, connectWallet, disconnectWallet, getAddresses, getDirtyOutpoints, isMobileDevice, loadConnection, saveConnection, signMessage, signPsbt } from "./wallet.js?v=28";
-import { cancelMessage, listingKey, listMessage, loadBtcPrice, loadListings, postJson, loadHistory } from "./market-lib.js?v=6";
+import { allWallets, availableWallets, clearConnection, connectWallet, disconnectWallet, getAddresses, getDirtyOutpoints, isMobileDevice, loadConnection, saveConnection, signMessage, signPsbt, watchWallet } from "./wallet.js?v=36";
+import { cancelMessage, listingKey, listMessage, loadBtcPrice, loadListings, postJson, loadHistory } from "./market-lib.js?v=7";
 import { buildSellPsbt } from "./sale.js?v=8";
 import { rings, isSquare, isFibonacci, PERFECT_NUMBERS, CONSTANT_HEIGHTS, CURIOSITY_HEIGHTS, SPECIAL_FILTERS, SPECIAL_BY_KEY, specialTest, specialLabel, SHAPE_FILTERS, SHAPE_BY_KEY, CANONICAL_SHAPES, shapeOf, shapeTest, shapeMatches, shapeIcon, shapeReading } from "./filters.js?v=1";
 
@@ -17,7 +17,7 @@ const INSCRIBE_NET = (() => {
   // Mainnet only on the public site: the ?net= override works on dev/localhost,
   // so nobody can end up inscribing on a testnet from sealprotocol.art.
   const host = location.hostname;
-  const testable = host === "dev.sealprotocol.art" || host === "localhost" || host === "127.0.0.1";
+  const testable = host === "localhost" || host === "127.0.0.1";
   if (!testable) return "mainnet";
   try {
     const n = new URLSearchParams(location.search).get("net");
@@ -884,7 +884,7 @@ document.querySelector("#seal-dialog-close").addEventListener("click", () => {
 sealDialogBody.addEventListener("click", (event) => {
   const pairInfoButton = event.target.closest("[data-pair-info]");
   if (pairInfoButton) {
-    openMeltTeaser(Number(pairInfoButton.dataset.pairInfo));
+    openSeal(Number(pairInfoButton.dataset.pairInfo));
     return;
   }
   const sealListButton = event.target.closest("[data-list]");
@@ -2117,12 +2117,12 @@ async function inscribeWithWallet(heights, target, onStep) {
   const rate = selectedFeeRate();
   show("result", batch ? `Preparing ${unique.length} inscriptions…` : "Preparing the inscription…");
   try {
-    const mod = await import("./inscribe.js?v=14");
+    const mod = await import("./inscribe.js?v=15");
     const addrs = await getAddresses(connected.id);
     historyScope = addrs.ordinals.address || historyScope;
     try { localStorage.setItem("seal.inscribe.address", historyScope); } catch {}
-    if (!/^(bc|tb)1p/i.test(addrs.ordinals.address)) {
-      throw new Error("Your wallet has no Taproot (bc1p) address. Switch the address type to Taproot and reconnect.");
+    if (!/^(bc|tb)1[qp]/i.test(addrs.ordinals.address)) {
+      throw new Error("Your wallet has no Taproot (bc1p) or Native Segwit (bc1q) address. Switch the address type and reconnect.");
     }
     const isMainnetAddr = /^(bc1|[13])/i.test(addrs.payment.address);
     if (INSCRIBE_NET === "mainnet" && !isMainnetAddr) {
@@ -2138,16 +2138,21 @@ async function inscribeWithWallet(heights, target, onStep) {
     // back to the mempool fetch if it is unreachable or empty. UniSat's own
     // wallet list (getDirtyOutpoints) is authoritative and local, so we skip the
     // server-side UniSat proxy for it; other wallets use the proxy.
-    const isUnisat = connected.id === "unisat";
-    // Run the independent reads in parallel: the slowest one sets the wait, not
-    // their sum. The blockspace check is optional and has a short timeout.
-    const [availUtxos, dirtyKeys, bsClean, inscribedKeys] = await Promise.all([
+    const [availUtxos, dirtyRes, bsClean, inscribedRes] = await Promise.all([
       INSCRIBE_NET === "mainnet" ? mod.fetchAvailableUtxos(addrs.payment.address) : Promise.resolve(null),
-      getDirtyOutpoints(connected.id).catch(() => new Set()),
+      Promise.race([
+        getDirtyOutpoints(connected.id, { strict: true }).then((set) => ({ ok: true, set })),
+        new Promise((_, reject) => setTimeout(() => reject(new Error("Timed out reading the wallet inscriptions.")), 12000)),
+      ]),
       INSCRIBE_NET === "mainnet" ? mod.fetchCleanOutpoints(addrs.payment.address) : Promise.resolve(null),
-      INSCRIBE_NET === "mainnet" && !isUnisat ? mod.fetchInscribedOutpoints(addrs.payment.address).catch(() => new Set()) : Promise.resolve(new Set()),
+      INSCRIBE_NET === "mainnet"
+        ? mod.fetchInscribedOutpoints(addrs.payment.address, { strict: true }).then((set) => ({ ok: true, set }))
+        : Promise.resolve({ ok: true, set: new Set() }),
     ]);
-    for (const key of inscribedKeys) dirtyKeys.add(key);
+    if (!dirtyRes.ok || !inscribedRes.ok) {
+      throw new Error("Cannot verify inscription UTXOs (wallet and index checks failed). Aborting to avoid spending inscriptions.");
+    }
+    const dirtyKeys = new Set([...dirtyRes.set, ...inscribedRes.set]);
     let utxos = availUtxos && availUtxos.length ? availUtxos : await mod.fetchUtxos(addrs.payment.address, INSCRIBE_NET);
     let usingPending = false;
     if (!utxos.length) {
@@ -2159,22 +2164,22 @@ async function inscribeWithWallet(heights, target, onStep) {
       }
     }
     if (!utxos.length) {
-      throw new Error(`No confirmed coins in the payment address (${addrs.payment.address}). Wait for your pending transaction to confirm, or use an address with confirmed BTC.`);
+      throw new Error("No spendable BTC found — your coins are still unconfirmed.");
     }
     let clean = utxos.filter((u) => !dirtyKeys.has(`${u.txid}:${u.vout}`));
-    // blockspace.to (an independent `ord` index): use a coin only if it is also
-    // in its clean set. Skip it for pending coins (the index only sees confirmed
-    // outputs).
     if (bsClean && !usingPending) clean = clean.filter((u) => bsClean.has(`${u.txid}:${u.vout}`));
-    if (!clean.length) throw new Error("No clean coin in this address (all carry inscriptions or are not confirmed clean by both indexes). Use a fresh address.");
+    if (INSCRIBE_NET === "mainnet" && !usingPending && !(bsClean instanceof Set)) {
+      throw new Error("No spendable BTC found — your coins could not be checked for inscriptions.");
+    }
+    if (!clean.length) throw new Error("No spendable BTC found — your UTXOs carry inscriptions or are still unconfirmed.");
     let cpfp = null;
     if (usingPending) {
       const parent = await mod.fetchTxInfo(clean[0].txid, INSCRIBE_NET);
       cpfp = { parentFee: parent.fee, parentVsize: parent.vsize, targetRate: rate };
       const ok = await confirmCpfp({ parent: clean[0].txid, rate, count: unique.length });
       if (!ok) {
-        show("result", "Cancelled. Wait for the pending transaction to confirm, or use an address with confirmed BTC.");
-        return;
+        show("result bad", "Cancelled. Wait for the pending transaction to confirm, or use an address with confirmed BTC.");
+        return { cancelled: true };
       }
       show("result", "No confirmed coins: using your pending change with a boosted fee (CPFP)…");
     }
@@ -2204,7 +2209,7 @@ async function inscribeWithWallet(heights, target, onStep) {
       indices: Array.from({ length: plan.inputCount }, (_, i) => i),
       network: INSCRIBE_NET,
     });
-    const commit = await mod.finalizeCommit(signed);
+    const commit = await mod.finalizeCommit(signed, plan);
     const reveal = await mod.buildReveal(plan, commit.txid);
     step("sign", "done");
 
@@ -2219,26 +2224,46 @@ async function inscribeWithWallet(heights, target, onStep) {
       heights: unique,
       text: texts.join("\n"),
       wallet: connected.id,
+      at: Date.now(),
     });
 
-    show("result", "Broadcasting…");
-    await mod.broadcast(commit.hex, INSCRIBE_NET);
-    await mod.broadcast(reveal.hex, INSCRIBE_NET);
-    step("save", "done");
-    const now = Date.now();
-    unique.forEach((height, index) => {
-      mod.addHistory({
-        height,
-        text: `${height}.seal`,
-        commitTxid: commit.txid,
-        revealTxid: reveal.txid,
-        inscriptionIndex: index,
-        address: addrs.ordinals.address,
-        network: INSCRIBE_NET,
-        wallet: connected.id,
-        at: now,
+    const ownerAddress = addrs.ordinals.address;
+    const recordInscriptionHistory = () => {
+      const now = Date.now();
+      unique.forEach((height, index) => {
+        mod.addHistory({
+          height,
+          text: `${height}.seal`,
+          commitTxid: commit.txid,
+          revealTxid: reveal.txid,
+          inscriptionIndex: index,
+          address: ownerAddress,
+          ownerAddress,
+          network: INSCRIBE_NET,
+          wallet: connected.id,
+          at: now,
+        });
       });
-    });
+    };
+
+    show("result", "Broadcasting…");
+    let commitSent = false;
+    let historySaved = false;
+    try {
+      await mod.broadcast(commit.hex, INSCRIBE_NET);
+      commitSent = true;
+      recordInscriptionHistory();
+      historySaved = true;
+      await mod.broadcast(reveal.hex, INSCRIBE_NET);
+    } catch (error) {
+      if (commitSent) {
+        if (!historySaved) recordInscriptionHistory();
+        renderHistory();
+        throw new Error("Commit broadcast succeeded, but reveal failed — retry reveal from Recent Inscriptions below.");
+      }
+      throw error;
+    }
+    step("save", "done");
     // The heights are no longer free: drop them from the selection so they do
     // not stay checked and "Inscribe selected" goes away.
     for (const height of unique) freeSelected.delete(height);
@@ -2258,7 +2283,10 @@ async function inscribeWithWallet(heights, target, onStep) {
     step("done", "done");
   } catch (error) {
     step("error", "error");
-    show("result bad", `Could not inscribe: ${escapeText(error.message)}`);
+    const reclaim = /No spendable BTC|Not enough balance|inscriptions or are still unconfirmed/i.test(error?.message || "")
+      ? ` <button type="button" class="chip reclaim-link" data-open-reclaim>Open Reclaim Sats</button>`
+      : "";
+    show("result bad", `Could not inscribe: ${escapeText(error.message)}${reclaim}`);
   }
 }
 
@@ -2486,10 +2514,7 @@ let sealFile = "";
 
 async function reloadSeals() {
   try {
-    const local = location.hostname === "localhost" || location.hostname === "127.0.0.1";
-    const urls = local
-      ? ["https://dev.sealprotocol.art/seals.json"]
-      : ["/seals.json"];
+    const urls = ["/seals.json"];
     let response = null;
     for (const url of urls) {
       try {
@@ -2675,18 +2700,6 @@ const walletDialog = document.querySelector("#wallet-dialog");
 const walletDrawerClose = document.querySelector("#wallet-drawer-close");
 const walletDrawerCopy = document.querySelector("#wallet-drawer-copy");
 
-// This is the seal-only (prod) build: Market and the wallet are hidden as "soon".
-const PUBLIC_SITE = true;
-document.body.classList.toggle("public-site", PUBLIC_SITE);
-if (PUBLIC_SITE) {
-  for (const link of document.querySelectorAll("a.chip.market, a.foot-link[href='/market.html']")) {
-    link.removeAttribute("href");
-    link.textContent = "Market (soon)";
-    link.classList.add("soon");
-    link.setAttribute("aria-disabled", "true");
-  }
-}
-
 let connected = null; // { id, name, accounts }
 let yourPage = 1;
 let yourFilter = "all";
@@ -2731,9 +2744,9 @@ function paintWallet(scroll = true) {
   clearWalletNote();
   if (!connected) {
     walletConnect.hidden = false;
-    walletConnect.disabled = PUBLIC_SITE;
-    walletConnect.textContent = PUBLIC_SITE ? "Connect (soon)" : "Connect wallet";
-    walletConnect.classList.toggle("soon", PUBLIC_SITE);
+    walletConnect.disabled = false;
+    walletConnect.textContent = "Connect wallet";
+    walletConnect.classList.remove("soon");
     walletAddress.hidden = true;
     walletAddress.textContent = "";
     walletDisconnect.hidden = true;
@@ -2750,17 +2763,30 @@ function paintWallet(scroll = true) {
   walletDisconnect.hidden = false;
   yourSection.hidden = false;
   try { localStorage.setItem("seal.inscribe.wallet", connected.id); } catch {}
-  getAddresses(connected.id).then((addrs) => {
-    historyScope = addrs?.ordinals?.address || historyScope;
+  const savedAddress = connected.accounts?.[0] || "";
+  if (savedAddress) {
+    historyScope = savedAddress;
     try { localStorage.setItem("seal.inscribe.address", historyScope); } catch {}
-    renderHistory();
-  }).catch(() => {});
+  }
   renderYourWallet();
   renderSealMap();
   renderHistory();
   loadYourBitmaps();
   if (shownBlock) showBlock(shownBlock);
-  if (scroll) openWalletDrawer();
+  void scroll;
+}
+
+async function openReclaim() {
+  if (!connected) {
+    showWalletNote("Connect a wallet first.", true);
+    return;
+  }
+  try {
+    const mod = await import("./reclaim.js?v=2");
+    await mod.openReclaimDialog({ walletId: connected.id, walletName: connected.name, network: INSCRIBE_NET });
+  } catch (error) {
+    showWalletNote(`Could not open Reclaim Sats: ${error?.message || String(error)}`, true);
+  }
 }
 
 function openWalletDrawer() {
@@ -3664,46 +3690,6 @@ bitmapDialogBody.addEventListener("click", (event) => {
 });
 
 
-// --- Melt teaser: the pair complete, and the fusion that is coming. ---
-
-const meltTeaserDialog = document.querySelector("#melt-teaser-dialog");
-const meltTeaserBody = document.querySelector("#melt-teaser-body");
-
-function openMeltTeaser(height) {
-  height = Number(height);
-  const item = made.find((entry) => entry.height === height);
-  const block = item?.block;
-  const bitmapSvgStr = bitmapSvgByHeight.get(height);
-  const bitmapImg = bitmapSvgStr ? dataImage(bitmapSvgStr, `${height}.bitmap.svg`) : bitmapGlyph(height);
-  const sealImg = block ? glyphImage(block) : "";
-  const name = Number(height).toLocaleString("en-US", { useGrouping: false });
-  meltTeaserBody.innerHTML = `
-    <div class="melt3d">
-      <div class="melt3d-ground">${bitmapImg}</div>
-      <div class="melt3d-light"></div>
-      <div class="melt3d-beam left"></div>
-      <div class="melt3d-beam"></div>
-      <div class="melt3d-beam right"></div>
-      <div class="melt3d-seal">${sealImg}</div>
-    </div>
-    <h3 id="melt-teaser-title">Pair complete</h3>
-    <p class="facts">The first ${name}.seal and the first ${name}.bitmap of this block sit on one address.</p>
-    <p class="mono">Melt fuses the two firsts into one picture: the bitmap is the ground, the seal is its crest, and the two are locked together. The picture is not inscribed — it is drawn from the block.</p>
-    <p class="mono muted">Melt is coming soon. Hold the pair together: a complete pair of firsts will matter.</p>
-    <button type="button" class="melt-soon" disabled>Melt · soon</button>
-  `;
-  if (!meltTeaserDialog.open) meltTeaserDialog.showModal();
-  document.querySelector("#melt-teaser-close").focus();
-}
-
-meltTeaserDialog.addEventListener("click", (event) => {
-  if (event.target === meltTeaserDialog) meltTeaserDialog.close();
-});
-
-document.querySelector("#melt-teaser-close").addEventListener("click", () => {
-  meltTeaserDialog.close();
-});
-
 // --- Inscribe dialog: the final summary before inscribing the selection. ---
 
 // CPFP confirmation: when the payment address has only pending coins, the
@@ -3792,9 +3778,7 @@ function inscribeDialogHtml(heights) {
   const walletAddress = shortAddress(connected?.accounts?.[0] || "");
   const action = connected
     ? `<button type="button" class="inscribe inscribe-with inscribe-primary" id="inscribe-dialog-wallet" data-heights="${ordered.join(",")}" title="Inscribe with ${escapeText(walletName)}${walletAddress ? " · " + escapeText(walletAddress) : ""}">${walletLogo}<span class="inscribe-wallet-name">${escapeText(walletName)}</span><span class="inscribe-arrow" aria-hidden="true">→</span></button>${marketBlock}`
-    : PUBLIC_SITE
-      ? marketBlock
-      : `<button type="button" class="inscribe inscribe-outline" id="inscribe-dialog-connect">Connect wallet</button>${marketBlock}`;
+    : `<button type="button" class="inscribe inscribe-outline" id="inscribe-dialog-connect">Connect wallet</button>${marketBlock}`;
   const feeRow = connected ? (() => {
     const presets = [["fast", "Fast", feeRates.fast], ["halfHour", "30m", feeRates.halfHour], ["hour", "1h", feeRates.hour]];
     const chips = presets.map(([key, label, value]) => `<button type="button" class="chip${inscribeFeeMode === key ? " on" : ""}" data-fee-mode="${key}">${label} ${value || "—"}</button>`).join("");
@@ -3840,7 +3824,7 @@ function inscribeDialogHtml(heights) {
   const protocolFeeLabel = INSCRIBE_NET === "mainnet" && SEAL_FEE_ADDRESS && SEAL_FEE_PER_SEAL > 0
     ? `${count * SEAL_FEE_PER_SEAL} sats`
     : "0 sats (0%)";
-  const previewStatus = PUBLIC_SITE ? "CHOOSE A MARKET" : (connected ? "AWAITING WALLET SIGNATURE" : "CONNECT WALLET");
+  const previewStatus = connected ? "AWAITING WALLET SIGNATURE" : "CONNECT WALLET";
   const steps = [
     ["build", "Build Taproot commit + reveal in browser"],
     ["sign", `Sign PSBT in ${escapeText(walletShort)} (keys never leave wallet)`],
@@ -3849,7 +3833,7 @@ function inscribeDialogHtml(heights) {
   return `
     <div class="inscribe-studio">
       <div class="inscribe-studio-head">
-        <span class="inscribe-kicker"><span class="dot" aria-hidden="true"></span> ${PUBLIC_SITE ? "ON-SITE INSCRIPTION" : "1-CLICK ON-SITE INSCRIPTION"}</span>
+        <span class="inscribe-kicker"><span class="dot" aria-hidden="true"></span> 1-CLICK ON-SITE INSCRIPTION</span>
         <h3 id="inscribe-dialog-title">${heading}</h3>
       </div>
       <div class="inscribe-studio-grid">
@@ -3858,10 +3842,10 @@ function inscribeDialogHtml(heights) {
             <div class="inscribe-sum-row"><span>Inscription Text</span><b>${count === 1 ? escapeText(previewText) : `${count} seals`}</b></div>
             <div class="inscribe-sum-row"><span>Protocol / Service Fee</span><b>${protocolFeeLabel}</b></div>
             <div class="inscribe-sum-row"><span>Inscription Postage</span><b>${postage.toLocaleString("en-US")} sats</b></div>
-            ${PUBLIC_SITE ? "" : `<div class="inscribe-sum-row"><span>Bitcoin Network Fee</span><b id="inscribe-net-fee">${netFeeLabel}</b></div>`}
+            <div class="inscribe-sum-row"><span>Bitcoin Network Fee</span><b id="inscribe-net-fee">${netFeeLabel}</b></div>
           </div>
           ${count > 1 ? `<ul class="inscribe-list">${list}</ul>` : ""}
-          ${count && !PUBLIC_SITE ? `<ul class="inscribe-steps" id="inscribe-steps">${steps}</ul>` : ""}
+          ${count ? `<ul class="inscribe-steps" id="inscribe-steps">${steps}</ul>` : ""}
           <p class="inscribe-progress" id="inscribe-dialog-progress" hidden></p>
           <p class="result" id="inscribe-dialog-status" role="status"></p>
           ${feeRow}
@@ -3871,7 +3855,7 @@ function inscribeDialogHtml(heights) {
             ${action}
             <button type="button" class="chip" id="inscribe-dialog-cancel">Cancel</button>
           </div>` : ""}
-          ${!connected && PUBLIC_SITE && count ? `<p class="facts">Each option is a <strong>web link</strong>: it opens that market's inscribe page with the text ready (or to paste).</p>` : ""}
+
         </div>
         <div class="inscribe-studio-right">
           <div class="inscribe-preview" id="inscribe-preview">
@@ -3887,32 +3871,45 @@ function inscribeDialogHtml(heights) {
             </div>
             <div class="inscribe-preview-text">${escapeText(previewText)}</div>
             <div class="inscribe-preview-status" id="inscribe-preview-status">${previewStatus}</div>
-            ${PUBLIC_SITE ? "" : `<div class="inscribe-flow" id="inscribe-flow" aria-hidden="true">
+            <div class="inscribe-flow" id="inscribe-flow" aria-hidden="true">
               <span class="flow-node" data-flow="commit">COMMIT</span>
               <span class="flow-link"><span class="flow-link-fill"></span></span>
               <span class="flow-node" data-flow="reveal">REVEAL</span>
-            </div>`}
+            </div>
           </div>
         </div>
       </div>
-      ${PUBLIC_SITE
-        ? `<div class="inscribe-trust" aria-label="How it works">
-        <span>0% service fees</span>
-        <span>First inscription only</span>
-        <span>Drawn from block data</span>
-      </div>`
-        : `<div class="inscribe-trust" aria-label="How it works">
+      <div class="inscribe-trust" aria-label="How it works">
         <span>Non-custodial PSBT</span>
         <span>100% client-side</span>
         <span>Pre-signed reveal</span>
         <span>UTXO-safe</span>
-      </div>`}
+      </div>
+      <div id="inscribe-dialog-receipt" hidden></div>
       <div id="inscribe-dialog-history"></div>
     </div>
   `;
 }
 
 // Live network-fee estimate in the inscribe studio (updates with the fee rate).
+function showInscribeReceipt(html) {
+  const box = document.querySelector("#inscribe-dialog-receipt");
+  if (!box) return;
+  box.hidden = !html;
+  box.innerHTML = html || "";
+}
+
+function finishInscribedBar() {
+  document.querySelectorAll("[data-inscribe-remove]").forEach((node) => node.remove());
+  const walletButton = document.querySelector("#inscribe-dialog-wallet");
+  const row = walletButton?.parentElement;
+  if (walletButton) walletButton.hidden = true;
+  document.querySelector("#inscribe-dialog-cancel")?.setAttribute("hidden", "");
+  if (row && !row.querySelector("#inscribe-more")) {
+    row.insertAdjacentHTML("beforeend", `<button type="button" class="chip" id="inscribe-more">Inscribe more</button><button type="button" class="chip" id="inscribe-done">Done</button>`);
+  }
+}
+
 function updateInscribeFeeEstimate() {
   const el = inscribeDialogBody.querySelector("#inscribe-net-fee");
   if (!el) return;
@@ -3962,7 +3959,7 @@ function openInscribeDialog(allowEmpty = false) {
   inscribeDialog.classList.toggle("inscribe-studio-dialog", ordered.length > 0);
   inscribeDialogBody.innerHTML = inscribeDialogHtml(ordered);
   if (!inscribeDialog.open) inscribeDialog.showModal();
-  import("./inscribe.js?v=14").then((mod) => mod.preload?.()).catch(() => {});
+  import("./inscribe.js?v=15").then((mod) => mod.preload?.()).catch(() => {});
   renderHistory();
   document.querySelector("#inscribe-dialog-close").focus();
 }
@@ -4066,8 +4063,17 @@ inscribeDialogBody.addEventListener("input", (event) => {
 inscribeDialog.addEventListener("close", () => setInscribeMarketMenu(false));
 
 inscribeDialogBody.addEventListener("click", async (event) => {
-  if (event.target.closest("#inscribe-dialog-cancel")) {
+  if (event.target.closest("#inscribe-dialog-cancel") || event.target.closest("#inscribe-done")) {
     inscribeDialog.close();
+    return;
+  }
+  if (event.target.closest("#inscribe-more")) {
+    refreshInscribeDialog();
+    return;
+  }
+  if (event.target.closest("[data-open-reclaim]")) {
+    event.preventDefault();
+    openReclaim();
     return;
   }
   const removeButton = event.target.closest("[data-inscribe-remove]");
@@ -4110,11 +4116,11 @@ inscribeDialogBody.addEventListener("click", async (event) => {
   if (pick) {
     const id = pick.dataset.inscribeWallet;
     for (const b of inscribeDialogBody.querySelectorAll("[data-inscribe-wallet]")) b.disabled = true;
-    await doConnect(id);
+    const failure = await doConnect(id);
     if (connected) {
-      inscribeDialogBody.innerHTML = inscribeDialogHtml(inscribeDialogHeights);
+      refreshInscribeDialog();
     } else {
-      inscribeDialogBody.innerHTML = inscribeWalletPickerHtml(inscribeDialogHeights, "Could not connect. Try again.");
+      inscribeDialogBody.innerHTML = inscribeWalletPickerHtml(inscribeDialogHeights, failure?.message || "Could not connect. Try again.");
     }
     return;
   }
@@ -4172,6 +4178,9 @@ inscribeDialogBody.addEventListener("click", async (event) => {
       return;
     }
     setStep(id, state);
+    const fill = inscribeDialogBody.querySelector(".inscribe-progress-fill");
+    const widths = { build: "30%", sign: "65%", save: "90%", done: "100%" };
+    if (fill && widths[id] && (state === "active" || id === "done")) fill.style.width = widths[id];
     if (state === "active") {
       ring?.classList.add("active");
       if (id === "build") {
@@ -4208,34 +4217,42 @@ inscribeDialogBody.addEventListener("click", async (event) => {
   const originalLabel = walletButton.innerHTML;
   walletButton.disabled = true;
   walletButton.innerHTML = `<span class="inscribe-wallet-name">Signing & Broadcasting PSBT…</span>`;
-  if (progress && total > 1) {
+  if (progress) {
     progress.hidden = false;
-    progress.innerHTML = `<span>${total} seals · one commit + one reveal</span><span class="inscribe-progress-track"><span class="inscribe-progress-fill" style="width:0%"></span></span>`;
+    const label = total > 1 ? `${total} seals · one commit + one reveal` : "One seal · commit + reveal";
+    progress.innerHTML = `<span>${label}</span><span class="inscribe-progress-track"><span class="inscribe-progress-fill" style="width:0%"></span></span>`;
   }
   await inscribeWithWallet(heights, status, onStep);
   const failed = Boolean(status && status.classList.contains("bad"));
-  if (progress && total > 1) {
-    progress.innerHTML = failed
-      ? `<span>Stopped: the batch did not go through.</span>`
-      : `<span>Done: ${total} seals in one transaction.</span><span class="inscribe-progress-track"><span class="inscribe-progress-fill" style="width:100%"></span></span>`;
+  if (progress) {
+    const fill = progress.querySelector(".inscribe-progress-fill");
+    if (failed) progress.querySelector("span").textContent = "Stopped.";
+    else if (fill) fill.style.width = "100%";
   }
-  walletButton.disabled = false;
-  if (failed) walletButton.innerHTML = originalLabel;
-  if (!failed) {
-    // Keep the modal open: show the outcome and the fresh history instead of
-    // just closing everything under the user.
+  if (failed) {
+    walletButton.disabled = false;
+    walletButton.innerHTML = originalLabel;
+  } else {
     const summary = status ? status.innerHTML : "";
-    refreshInscribeDialog();
-    const after = document.querySelector("#inscribe-dialog-status");
-    if (after && summary) {
-      after.className = "result";
-      after.innerHTML = summary;
+    showInscribeReceipt(summary);
+    if (status) {
+      status.className = "result";
+      status.textContent = "";
     }
+    finishInscribedBar();
+    renderHistory();
   }
 });
 
 // --- Unfinished inscriptions: rebroadcast saved raw transactions ---
 
+
+function inscribeApiBase(network) {
+  if (network === "testnet3") return "https://mempool.space/testnet";
+  if (network === "testnet4") return "https://mempool.space/testnet4";
+  if (network === "signet") return "https://mempool.space/signet";
+  return "https://mempool.space";
+}
 
 async function inscribeTxInfo(network, txid) {
   if (!txid) return null;
@@ -4255,16 +4272,43 @@ async function inscribeTxInfo(network, txid) {
 
 async function inscribeTxStatus(network, txid) {
   if (!txid) return { confirmed: false };
-  const base = network === "testnet3" ? "https://mempool.space/testnet"
-    : network === "testnet4" ? "https://mempool.space/testnet4"
-    : network === "signet" ? "https://mempool.space/signet"
-    : "https://mempool.space";
+  const base = inscribeApiBase(network);
   try {
     const res = await fetch(`${base}/api/tx/${encodeURIComponent(txid)}/status`, { signal: AbortSignal.timeout(15000) });
     if (!res.ok) return { confirmed: false };
     return await res.json();
   } catch {
     return { confirmed: false };
+  }
+}
+
+async function inscribeTxLookup(network, txid) {
+  if (!txid) return { found: false, confirmed: false, checked: true };
+  try {
+    const res = await fetch(`${inscribeApiBase(network)}/api/tx/${encodeURIComponent(txid)}/status`, { signal: AbortSignal.timeout(15000) });
+    if (res.status === 404) return { found: false, confirmed: false, checked: true };
+    if (!res.ok) return { found: false, confirmed: false, checked: false };
+    const status = await res.json();
+    return { found: true, confirmed: Boolean(status?.confirmed), checked: true };
+  } catch {
+    return { found: false, confirmed: false, checked: false };
+  }
+}
+
+async function inscribeOutspend(network, txid, vout = 0) {
+  if (!txid) return null;
+  try {
+    const res = await fetch(`${inscribeApiBase(network)}/api/tx/${encodeURIComponent(txid)}/outspend/${vout}`, { signal: AbortSignal.timeout(15000) });
+    if (res.status === 404) return { spent: false, confirmed: false };
+    if (!res.ok) return null;
+    const body = await res.json();
+    return {
+      spent: Boolean(body?.spent),
+      confirmed: Boolean(body?.status?.confirmed),
+      txid: body?.txid || "",
+    };
+  } catch {
+    return null;
   }
 }
 
@@ -4297,16 +4341,21 @@ function mempoolTxUrl(network, txid) {
   return `${base}/tx/${encodeURIComponent(txid)}`;
 }
 
-function historyMiniHtml(list, limit = HISTORY_PAGE, walletId = "", address = "", pending = null, commitConfirmed = false) {
+function pendingControlsHtml(record) {
+  const state = record._commitConfirmed ? "commit confirmed, reveal pending" : "commit pending";
+  const id = escapeText(record.commitTxid || "");
+  return ` <span class="pending-controls" data-pending-commit="${id}"><span class="pending-state">· ${state}</span> <button type="button" class="chip chip-mini" data-pending-bump>Bump</button> <button type="button" class="chip chip-mini" data-pending-rebroadcast>Rebroadcast</button> <button type="button" class="chip chip-mini" data-pending-dismiss>Dismiss</button></span>`;
+}
+
+function historyMiniHtml(list, limit = HISTORY_PAGE, walletId = "", address = "", pendings = []) {
   // The log is stored newest-first (addHistory unshifts), so the first `limit`
   // entries are the most recent ones.
   const items = list.slice(0, limit);
   const label = historyWalletLabel(walletId);
   const who = [label, address ? shortAddress(address) : ""].filter(Boolean).join(" \u00b7 ");
   const title = who ? `Recent inscriptions \u00b7 ${escapeText(who)}` : "Recent inscriptions";
-  const state = commitConfirmed ? "commit confirmed, reveal pending" : "commit pending";
-  const controls = ` <span class="pending-controls"><span class="pending-state">· ${state}</span> <button type="button" class="chip chip-mini" data-pending-bump>Bump</button> <button type="button" class="chip chip-mini" data-pending-rebroadcast>Rebroadcast</button></span>`;
-  let matched = false;
+  const pendingByCommit = new Map(pendings.filter((row) => row.commitTxid).map((row) => [row.commitTxid, row]));
+  const matched = new Set();
   const rows = items.map((item) => {
     const id = item.revealTxid ? `${item.revealTxid}i${Number(item.inscriptionIndex) || 0}` : "";
     const link = id
@@ -4315,11 +4364,12 @@ function historyMiniHtml(list, limit = HISTORY_PAGE, walletId = "", address = ""
     const tx = item.revealTxid
       ? `<a class="seal-id" href="${mempoolTxUrl(item.network, item.revealTxid)}" target="_blank" rel="noopener noreferrer" title="View transaction on mempool.space">tx</a>`
       : "";
-    const isPending = Boolean(pending && item.commitTxid && item.commitTxid === pending.commitTxid);
-    if (isPending) matched = true;
-    return `<li><span class="mono">${escapeText(item.text || `${item.height}.seal`)}</span> ${link} ${tx} <small>${escapeText(historyTime(item.at))}</small>${isPending ? controls : ""}</li>`;
+    const pending = item.commitTxid ? pendingByCommit.get(item.commitTxid) : null;
+    if (pending) matched.add(pending.commitTxid);
+    return `<li><span class="mono">${escapeText(item.text || `${item.height}.seal`)}</span> ${link} ${tx} <small>${escapeText(historyTime(item.at))}</small>${pending ? pendingControlsHtml(pending) : ""}</li>`;
   });
-  if (pending && !matched) {
+  for (const pending of pendings) {
+    if (!pending?.commitTxid || matched.has(pending.commitTxid)) continue;
     const id = pending.revealTxid ? `${pending.revealTxid}i0` : "";
     const link = id
       ? `<a class="seal-id" href="https://ordinals.com/inscription/${encodeURIComponent(id)}" target="_blank" rel="noopener noreferrer">${escapeText(shortId(id))}</a>`
@@ -4327,7 +4377,7 @@ function historyMiniHtml(list, limit = HISTORY_PAGE, walletId = "", address = ""
     const tx = pending.revealTxid
       ? `<a class="seal-id" href="${mempoolTxUrl(pending.network, pending.revealTxid)}" target="_blank" rel="noopener noreferrer" title="View transaction on mempool.space">tx</a>`
       : "";
-    rows.unshift(`<li><span class="mono">${escapeText(pending.text || "")}</span> ${link} ${tx}${controls}</li>`);
+    rows.unshift(`<li><span class="mono">${escapeText(pending.text || "")}</span> ${link} ${tx}${pendingControlsHtml(pending)}</li>`);
   }
   const body = rows.length
     ? `<ul class="inscribe-history-list">${rows.join("")}</ul>`
@@ -4338,6 +4388,7 @@ function historyMiniHtml(list, limit = HISTORY_PAGE, walletId = "", address = ""
   return `<h4 class="inscribe-mini-title">${title}</h4>${body}${more}`;
 }
 
+let pendingRecords = [];
 let pendingRecord = null;
 let pendingCommitConfirmed = false;
 let pendingCommitFee = 0;
@@ -4345,10 +4396,11 @@ let pendingCommitVsize = 0;
 let historyExpanded = false;
 
 async function renderHistory() {
-  const mod = await import("./inscribe.js?v=14");
+  const mod = await import("./inscribe.js?v=15");
   // The log is per wallet: show it only while a wallet is connected, and only
   // for the current network, so testnet inscriptions never leak onto mainnet.
   if (!connected) {
+    pendingRecords = [];
     pendingRecord = null;
     pendingCommitConfirmed = false;
     if (freeHistory) freeHistory.hidden = true;
@@ -4364,10 +4416,17 @@ async function renderHistory() {
   } catch {
     // localStorage is optional here.
   }
+  const rowNetwork = (item) => {
+    if (item?.network) return item.network;
+    const addr = String(item?.address || "");
+    if (/^(tb1|[2mn])/i.test(addr)) return "testnet";
+    return "mainnet";
+  };
+  const onThisNetwork = (item) => rowNetwork(item) === INSCRIBE_NET;
   if (address) {
     let changed = false;
     all = all.map((item) => {
-      if (!item.address && item.wallet === walletId) {
+      if (!item.address && item.wallet === walletId && onThisNetwork(item)) {
         changed = true;
         return { ...item, address };
       }
@@ -4375,41 +4434,65 @@ async function renderHistory() {
     });
     if (changed) mod.saveHistory(all);
   }
-  const list = address
-    ? all.filter((item) => item.address === address)
-    : all.filter((item) => item.wallet === walletId);
-  let pending = null;
-  let commitConfirmed = false;
+  const list = all.filter((item) => {
+    if (!onThisNetwork(item)) return false;
+    if (!address) return item.wallet === walletId;
+    return item.address === address || item.ownerAddress === address;
+  });
+  let kept = pendingRecords;
   try {
-    const records = Object.values(mod.loadPending());
-    if (records.length) {
-      pending = records[records.length - 1];
-      const net = pending.network || "mainnet";
-      const [commitStatus, revealStatus] = await Promise.all([
-        inscribeTxStatus(net, pending.commitTxid),
-        inscribeTxStatus(net, pending.revealTxid),
+    const records = Object.values(mod.loadPending()).filter(onThisNetwork);
+    const DAY = 24 * 60 * 60 * 1000;
+    const next = [];
+    for (const rec of records) {
+      const net = rec.network || "mainnet";
+      const [commitLookup, revealLookup] = await Promise.all([
+        inscribeTxLookup(net, rec.commitTxid),
+        inscribeTxLookup(net, rec.revealTxid),
       ]);
-      if (revealStatus.confirmed) {
-        if (commitStatus.confirmed) mod.clearPending(pending.commitTxid);
-        pending = null;
-      } else {
-        commitConfirmed = Boolean(commitStatus.confirmed);
-        if (!commitConfirmed) {
-          const info = await inscribeTxInfo(net, pending.commitTxid);
-          pendingCommitFee = info ? info.fee : 0;
-          pendingCommitVsize = info ? info.vsize : 0;
-        }
+      let drop = Boolean(revealLookup.found && revealLookup.confirmed);
+      if (!drop && rec.commitTxid) {
+        const spend = await inscribeOutspend(net, rec.commitTxid, 0);
+        if (spend?.spent && spend.confirmed) drop = true;
       }
+      const savedAt = Number(rec.at) || 0;
+      if (!drop && savedAt > 0 && Date.now() - savedAt > DAY && commitLookup.checked && revealLookup.checked && !commitLookup.found && !revealLookup.found) {
+        drop = true;
+      }
+      if (drop) {
+        mod.clearPending(rec.commitTxid);
+        continue;
+      }
+      next.push({ ...rec, _commitConfirmed: Boolean(commitLookup.found && commitLookup.confirmed) });
     }
+    kept = next;
   } catch {
-    pending = null;
+    // Leave the previous pending list if the status check fails.
   }
-  pendingRecord = pending;
-  pendingCommitConfirmed = commitConfirmed;
-  if (freeHistory) freeHistory.hidden = !(list.length || pending);
+  pendingRecords = kept;
+  pendingRecord = kept[0] || null;
+  pendingCommitConfirmed = Boolean(pendingRecord?._commitConfirmed);
+  if (freeHistory) freeHistory.hidden = !(list.length || kept.length);
   const box = document.querySelector("#inscribe-dialog-history");
   const limit = historyExpanded ? Math.max(HISTORY_PAGE, list.length) : HISTORY_PAGE;
-  if (box) box.innerHTML = historyMiniHtml(list, limit, walletId, address, pending, commitConfirmed);
+  if (box) box.innerHTML = historyMiniHtml(list, limit, walletId, address, kept);
+}
+
+function pendingFromButton(button) {
+  const id = button?.closest("[data-pending-commit]")?.dataset.pendingCommit || "";
+  return pendingRecords.find((row) => row.commitTxid === id) || null;
+}
+
+async function focusPending(record) {
+  pendingRecord = record || null;
+  pendingCommitConfirmed = Boolean(record?._commitConfirmed);
+  pendingCommitFee = 0;
+  pendingCommitVsize = 0;
+  if (record && !pendingCommitConfirmed) {
+    const info = await inscribeTxInfo(record.network || "mainnet", record.commitTxid);
+    pendingCommitFee = info ? info.fee : 0;
+    pendingCommitVsize = info ? info.vsize : 0;
+  }
 }
 
 function bumpOldRate() {
@@ -4442,7 +4525,7 @@ function showBumpEditor(button) {
 
 async function bumpPendingAt(rate, button) {
   if (!pendingRecord) return;
-  const mod = await import("./inscribe.js?v=14");
+  const mod = await import("./inscribe.js?v=15");
   const record = pendingRecord;
   const net = record.network || "mainnet";
   const label = button.textContent;
@@ -4495,7 +4578,7 @@ async function bumpPendingAt(rate, button) {
 
 async function rebroadcastPending(button) {
   if (!pendingRecord) return;
-  const mod = await import("./inscribe.js?v=14");
+  const mod = await import("./inscribe.js?v=15");
   const record = pendingRecord;
   const net = record.network || "mainnet";
   const label = button.textContent;
@@ -4538,11 +4621,13 @@ inscribeDialogBody.addEventListener("click", async (event) => {
   }
   const bump = event.target.closest("[data-pending-bump]");
   if (bump) {
+    await focusPending(pendingFromButton(bump));
     showBumpEditor(bump);
     return;
   }
   const confirm = event.target.closest("[data-pending-confirm]");
   if (confirm) {
+    await focusPending(pendingFromButton(confirm));
     const input = confirm.closest("li")?.querySelector("[data-pending-rate]");
     const rate = Math.max(bumpMinRate(), Math.min(10000, Number(input?.value) || bumpProposal()));
     await bumpPendingAt(rate, confirm);
@@ -4552,8 +4637,21 @@ inscribeDialogBody.addEventListener("click", async (event) => {
     renderHistory();
     return;
   }
+  const dismiss = event.target.closest("[data-pending-dismiss]");
+  if (dismiss) {
+    const id = dismiss.closest("[data-pending-commit]")?.dataset.pendingCommit || "";
+    if (id) {
+      const mod = await import("./inscribe.js?v=15");
+      mod.clearPending(id);
+    }
+    renderHistory();
+    return;
+  }
   const rebroadcast = event.target.closest("[data-pending-rebroadcast]");
-  if (rebroadcast) await rebroadcastPending(rebroadcast);
+  if (rebroadcast) {
+    await focusPending(pendingFromButton(rebroadcast));
+    await rebroadcastPending(rebroadcast);
+  }
 });
 
 
@@ -4572,9 +4670,7 @@ function supportDialogHtml() {
   const chips = presets.map((v) => `<button type="button" class="chip${supportAmount === v ? " on" : ""}" data-support-amount="${v}">${v >= 1000 ? `${v / 1000}k` : v}</button>`).join("");
   const action = connected
     ? `<button type="button" class="inscribe inscribe-primary" id="support-pay">Support with ${Number(supportAmount).toLocaleString("en-US", { useGrouping: false })} sats <span class="inscribe-arrow" aria-hidden="true">→</span></button>`
-    : PUBLIC_SITE
-      ? `<button type="button" class="inscribe inscribe-outline" id="support-connect" disabled>Connect (soon)</button>`
-      : `<button type="button" class="inscribe inscribe-outline" id="support-connect">Connect wallet</button>`;
+    : `<button type="button" class="inscribe inscribe-outline" id="support-connect">Connect wallet</button>`;
   return `
     <div class="support-hero">
       <div class="support-ring" aria-hidden="true"></div>
@@ -4623,14 +4719,30 @@ function supportWalletPickerHtml(note = "") {
 }
 
 async function supportWithWallet(amountSats) {
-  const mod = await import("./inscribe.js?v=14");
+  const mod = await import("./inscribe.js?v=15");
   const addrs = await getAddresses(connected.id);
   const isMainnetAddr = /^(bc1|[13])/i.test(addrs.payment.address);
   if (INSCRIBE_NET === "mainnet" && !isMainnetAddr) {
     throw new Error("Your wallet is on a testnet, but the site is on mainnet. Switch the wallet to mainnet.");
   }
-  const utxos = await mod.fetchUtxos(addrs.payment.address, INSCRIBE_NET);
-  if (!utxos.length) throw new Error(`No confirmed coins in the payment address (${addrs.payment.address}). Wait for your pending transaction to confirm, or use an address with confirmed BTC.`);
+  const [dirtyRes, inscribedRes, bsClean] = await Promise.all([
+    Promise.race([
+      getDirtyOutpoints(connected.id, { strict: true }),
+      new Promise((_, reject) => setTimeout(() => reject(new Error("Timed out reading the wallet inscriptions.")), 12000)),
+    ]),
+    INSCRIBE_NET === "mainnet"
+      ? mod.fetchInscribedOutpoints(addrs.payment.address, { strict: true })
+      : Promise.resolve(new Set()),
+    INSCRIBE_NET === "mainnet" ? mod.fetchCleanOutpoints(addrs.payment.address) : Promise.resolve(null),
+  ]);
+  const dirtyKeys = new Set([...dirtyRes, ...inscribedRes]);
+  let utxos = await mod.fetchUtxos(addrs.payment.address, INSCRIBE_NET);
+  utxos = utxos.filter((u) => !dirtyKeys.has(`${u.txid}:${u.vout}`));
+  if (bsClean instanceof Set) utxos = utxos.filter((u) => bsClean.has(`${u.txid}:${u.vout}`));
+  if (INSCRIBE_NET === "mainnet" && !(bsClean instanceof Set)) {
+    throw new Error("No spendable BTC found — your coins could not be checked for inscriptions.");
+  }
+  if (!utxos.length) throw new Error("No spendable BTC found — your UTXOs carry inscriptions or are still unconfirmed.");
   const plan = await mod.buildDonationPsbt({
     paymentAddress: addrs.payment.address,
     paymentPubkey: addrs.payment.pubkey,
@@ -4687,11 +4799,11 @@ supportDialogBody?.addEventListener("click", async (event) => {
   if (pick) {
     const id = pick.dataset.supportWallet;
     for (const b of supportDialogBody.querySelectorAll("[data-support-wallet]")) b.disabled = true;
-    await doConnect(id);
+    const failure = await doConnect(id);
     if (connected) {
       supportDialogBody.innerHTML = supportDialogHtml();
     } else {
-      supportDialogBody.innerHTML = supportWalletPickerHtml("Could not connect. Try again.");
+      supportDialogBody.innerHTML = supportWalletPickerHtml(failure?.message || "Could not connect. Try again.");
     }
     return;
   }
@@ -5076,18 +5188,139 @@ function withTimeout(promise, ms) {
   ]);
 }
 
+let connectBusy = false;
+
 async function doConnect(id) {
+  if (connectBusy) return null;
+  connectBusy = true;
   walletConnect.disabled = true;
   walletConnect.textContent = "Connecting…";
   try {
     connected = await withTimeout(connectWallet(id), 60000);
     saveConnection(connected);
+    armWalletWatch();
     yourPage = 1;
-    paintWallet();
+    paintWallet(false);
+    pulseWalletPill();
+    import("./inscribe.js?v=15").then((mod) => mod.preload?.()).catch(() => {});
+    return null;
   } catch (error) {
     walletConnect.disabled = false;
     walletConnect.textContent = "Connect wallet";
     showWalletNote(`Could not connect: ${error.message}`, true);
+    return error;
+  } finally {
+    connectBusy = false;
+  }
+}
+
+function closeAccountDialogs() {
+  for (const id of ["#inscribe-dialog", "#reclaim-dialog", "#list-dialog", "#buy-dialog"]) {
+    const dialog = document.querySelector(id);
+    if (dialog?.open) dialog.close();
+  }
+  if (walletDialog?.open) walletDialog.close();
+}
+
+function pulseWalletPill() {
+  if (!walletAddress || walletAddress.hidden) return;
+  walletAddress.classList.remove("wallet-pulse");
+  void walletAddress.offsetWidth;
+  walletAddress.classList.add("wallet-pulse");
+}
+
+function walletAddressText(entry) {
+  if (typeof entry === "string") return entry.trim();
+  if (entry && typeof entry === "object") return String(entry.address || "").trim();
+  return "";
+}
+
+function flattenWalletAddresses(payload) {
+  if (payload == null || payload === "") return [];
+  if (typeof payload === "string" || (payload && typeof payload === "object" && !Array.isArray(payload) && payload.address)) {
+    const one = walletAddressText(payload);
+    const nested = [];
+    if (payload && typeof payload === "object") {
+      for (const key of ["accounts", "addresses", "payment", "ordinals"]) {
+        if (payload[key] != null) nested.push(...flattenWalletAddresses(payload[key]));
+      }
+    }
+    return [...(one ? [one] : []), ...nested];
+  }
+  if (Array.isArray(payload)) return payload.flatMap((item) => flattenWalletAddresses(item));
+  return [];
+}
+
+function knownWalletAddresses(conn) {
+  if (!conn) return [];
+  return [...flattenWalletAddresses(conn.accounts), ...flattenWalletAddresses(conn.payment), ...flattenWalletAddresses(conn.ordinals)]
+    .map((address) => address.toLowerCase())
+    .filter(Boolean);
+}
+
+function sameWalletAddresses(incoming, known) {
+  const got = incoming.map((address) => address.toLowerCase()).filter(Boolean);
+  if (!got.length || !known.length) return false;
+  const have = new Set(known);
+  return got.every((address) => have.has(address));
+}
+
+function walletNetworkName(payload) {
+  const raw = typeof payload === "string"
+    ? payload
+    : payload?.network || payload?.name || payload?.chain || "";
+  const value = String(raw || "").trim().toLowerCase();
+  if (value === "livenet" || value === "mainnet" || value === "bitcoin" || value === "btc") return "mainnet";
+  return value;
+}
+
+let walletWatchBusy = false;
+
+function armWalletWatch() {
+  if (!connected?.id) return;
+  watchWallet(connected.id, (kind, payload) => {
+    void noteWalletWatch(kind, payload);
+  });
+}
+
+async function noteWalletWatch(kind, payload) {
+  if (!connected?.id || walletWatchBusy) return;
+  walletWatchBusy = true;
+  try {
+    if (kind === "networkChanged") {
+      const network = walletNetworkName(payload);
+      if (!network || network === "mainnet") return;
+    } else if (kind === "accountsChanged") {
+      const known = knownWalletAddresses(connected);
+      const incoming = flattenWalletAddresses(payload);
+      if (sameWalletAddresses(incoming, known)) return;
+      if (!incoming.length) {
+        try {
+          const addrs = await getAddresses(connected.id);
+          if (addrs?.payment) connected.payment = addrs.payment;
+          if (addrs?.ordinals) connected.ordinals = addrs.ordinals;
+          const fresh = [addrs?.payment?.address, addrs?.ordinals?.address].filter(Boolean);
+          const baseline = known.length ? known : fresh.map((address) => address.toLowerCase());
+          if (!fresh.length || sameWalletAddresses(fresh, baseline)) return;
+        } catch {
+          return;
+        }
+      }
+    } else {
+      return;
+    }
+    const current = connected?.id;
+    connected = null;
+    clearConnection();
+    watchWallet("", null);
+    if (current) disconnectWallet(current);
+    setWalletMenu(false);
+    closeAccountDialogs();
+    paintWallet(false);
+    renderTray();
+    showWalletNote("The wallet account or network changed. Connect again.", true);
+  } finally {
+    walletWatchBusy = false;
   }
 }
 
@@ -5111,6 +5344,10 @@ function startWalletConnect() {
     doConnect(wallets[0].id);
     return;
   }
+  if (!walletMenu.hidden) {
+    setWalletMenu(false);
+    return;
+  }
   walletMenu.className = "wallet-menu";
   walletMenu.innerHTML = wallets.map((w) => `<button type="button" class="chip" data-wallet="${w.id}"><span class="wallet-logo" style="background:${w.color}"><span class="wallet-mark">${w.mark || ""}</span><img src="${w.logo}" alt="" loading="lazy" onerror="this.parentNode.classList.add('no-logo');this.remove()"></span>${w.name}</button>`).join("");
   setWalletMenu(true);
@@ -5129,11 +5366,11 @@ walletMenu.addEventListener("click", async (event) => {
     } catch {
       return;
     }
-    const before = copy.textContent;
+    if (!copy.dataset.origLabel) copy.dataset.origLabel = copy.textContent;
     copy.textContent = "Copied ✓";
     clearTimeout(copyTimer);
     copyTimer = setTimeout(() => {
-      copy.textContent = before;
+      copy.textContent = copy.dataset.origLabel;
     }, 1500);
     return;
   }
@@ -5147,21 +5384,36 @@ document.addEventListener("click", (event) => {
   if (!walletEl.contains(event.target)) setWalletMenu(false);
 });
 
-walletDisconnect.addEventListener("click", async () => {
+walletDisconnect.addEventListener("click", (event) => {
+  event.preventDefault();
+  event.stopPropagation();
   const id = connected?.id;
   connected = null;
   clearConnection();
-  if (id) await disconnectWallet(id);
+  watchWallet("", null);
   setWalletMenu(false);
-  if (walletDialog.open) walletDialog.close();
-  paintWallet();
+  closeAccountDialogs();
+  paintWallet(false);
   renderTray();
+  // UniSat and Xverse disconnect() reopen a wallet popup. Drop only local state.
+  if (id && id !== "unisat" && id !== "xverse") void disconnectWallet(id);
 });
 
 let copyTimer = 0;
 
 walletAddress.addEventListener("click", () => {
   openWalletDrawer();
+});
+
+document.querySelector("#wallet-reclaim")?.addEventListener("click", () => {
+  openReclaim();
+});
+
+document.addEventListener("click", (event) => {
+  if (!event.target.closest("[data-open-reclaim]")) return;
+  if (event.target.closest("#inscribe-dialog")) return;
+  event.preventDefault();
+  openReclaim();
 });
 
 walletDrawerClose?.addEventListener("click", () => walletDialog.close());
@@ -5194,7 +5446,7 @@ yourWallet.addEventListener("click", (event) => {
   }
   const pairInfoButton = event.target.closest("[data-pair-info]");
   if (pairInfoButton) {
-    openMeltTeaser(Number(pairInfoButton.dataset.pairInfo));
+    openSeal(Number(pairInfoButton.dataset.pairInfo));
     return;
   }
   const listButton = event.target.closest("[data-list]");
@@ -5611,7 +5863,8 @@ connectLive();
 paintFilter();
 paintSpecialButton();
 paintFreeFilter();
-connected = PUBLIC_SITE ? null : loadConnection();
+connected = loadConnection();
+if (connected) armWalletWatch();
 paintWallet(false);
 setInterval(paintTip, 20000);
 setInterval(() => {

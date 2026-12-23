@@ -23,7 +23,7 @@
   <meta name="twitter:title" content=".seal">
   <meta name="twitter:description" content="Only the first inscription is the seal.">
   <meta name="twitter:image" content="https://sealprotocol.art/og.png">
-  <link rel="stylesheet" href="/css/app.css?v=143">
+  <link rel="stylesheet" href="/css/app.css?v=144">
 </head>
 <body>
   <header class="top">
@@ -47,7 +47,7 @@
       </div>
       <p class="live" id="live">connecting to blocks…</p>
       <div class="wallet" id="wallet">
-        <a class="chip market" href="/market.html">Market</a>
+        <a class="chip market soon" aria-disabled="true">Market (soon)</a>
         <button type="button" class="chip" id="wallet-connect">Connect wallet</button>
         <div class="wallet-menu" id="wallet-menu" role="menu" hidden></div>
         <button type="button" class="wallet-address" id="wallet-address" hidden title="Open your wallet"></button>
@@ -220,7 +220,7 @@
 ░▀▀▀░▀▀▀░░▀░</pre>
     </a>
     <a class="foot-link" href="/how/">How a .seal works</a>
-    <a class="foot-link" href="/market.html">Market</a>
+    <a class="foot-link soon" aria-disabled="true">Market (soon)</a>
     <a class="foot-link support-link" href="#" id="support-open">Support Seal Protocol</a>
   </footer>
 
@@ -243,13 +243,6 @@
       <button type="button" class="chip" id="bitmap-dialog-close">Close</button>
     </div>
     <div id="bitmap-dialog-body"></div>
-  </dialog>
-
-  <dialog id="melt-teaser-dialog" class="seal-dialog melt-teaser" aria-labelledby="melt-teaser-title">
-    <div class="seal-dialog-bar">
-      <button type="button" class="chip" id="melt-teaser-close">Close</button>
-    </div>
-    <div id="melt-teaser-body"></div>
   </dialog>
 
   <div id="inscribe-tray" class="inscribe-tray" hidden>
@@ -289,8 +282,16 @@
     <div id="cpfp-body"></div>
   </dialog>
 
+  <dialog id="reclaim-dialog" class="seal-dialog reclaim-dialog" aria-labelledby="reclaim-dialog-title">
+    <div class="seal-dialog-bar">
+      <button type="button" class="chip" id="reclaim-dialog-close">Close</button>
+    </div>
+    <div id="reclaim-dialog-body"></div>
+  </dialog>
+
   <dialog id="wallet-dialog" class="wallet-drawer" aria-labelledby="your-title">
     <div class="wallet-drawer-bar">
+      <button type="button" class="chip" id="wallet-reclaim">Reclaim Sats</button>
       <button type="button" class="chip" id="wallet-drawer-copy">Copy address</button>
       <button type="button" class="chip" id="wallet-drawer-close">Close</button>
     </div>
@@ -321,6 +322,6 @@
     </div>
   </dialog>
 
-  <script type="module" src="/js/app.js?v=299"></script>
+  <script type="module" src="/js/app.js?v=301"></script>
 </body>
 </html>
