@@ -51,6 +51,30 @@ const picture = glyphSvg({
 
 `id` is the hash of the named block, not the inscription id. `timestamp` is the block time in seconds. `tx_count` is the number of transactions in that block. `height` is the height written in the text.
 
+## Use it from any website
+
+A page on any site can read the public list and draw one `.seal`.
+
+`https://sealprotocol.art/seals.json` is the list Seal Protocol publishes. Each entry has `hash`, `height`, `timestamp`, and `tx_count`. `hash` is the block hash. Pass that value as `id`.
+
+`https://sealprotocol.art/js/glyph.js` exports `glyphSvg`.
+
+```html
+<script type="module">
+  import { glyphSvg } from "https://sealprotocol.art/js/glyph.js";
+
+  const seals = await fetch("https://sealprotocol.art/seals.json").then((response) => response.json());
+  const seal = seals[0];
+  const picture = glyphSvg({
+    id: seal.hash,
+    height: seal.height,
+    timestamp: seal.timestamp,
+    tx_count: seal.tx_count,
+  });
+  document.body.insertAdjacentHTML("beforeend", picture);
+</script>
+```
+
 ## Wallet
 
 Insert `glyph.js`.
