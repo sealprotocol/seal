@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>SEAL verifier</title>
+<title>Seal Protocol verifier</title>
 <style>
   :root { color-scheme: dark; }
   body { margin: 0; padding: 20px; background: #0e1116; color: #e6e6e6; font: 14px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; }
@@ -26,8 +26,8 @@
 </style>
 </head>
 <body>
-<h1>SEAL verifier</h1>
-<div class="sub">Check a single <code>{height}.seal</code> inscription against the SEAL rules and the on-chain snapshot.</div>
+<h1>Seal Protocol verifier</h1>
+<div class="sub">Check a single <code>{height}.seal</code> inscription against the Seal Protocol rules, the on-chain snapshots and, for newer ones, the public list.</div>
 
 <div class="row">
   <input class="h" id="h" placeholder="height" inputmode="numeric">
@@ -63,23 +63,30 @@ async function sha256(bytes) {
 async function sha256d(bytes) {
   return sha256(await sha256(bytes));
 }
-async function rText(path) {
-  try {
-    const res = await fetch(path, { signal: AbortSignal.timeout(15000) });
-    if (!res.ok) throw new Error(String(res.status));
-    return await res.text();
-  } catch {
-    return "";
+const REMOTE = ["https://ordinals.com", "https://static.unisat.io", "https://ordiscan.com"];
+const OWN_SITE = /(^|\.)sealprotocol\.art$|^localhost$|^127\.0\.0\.1$/.test(location.hostname);
+const SOURCES = OWN_SITE ? REMOTE : ["", ...REMOTE];
+async function firstOk(path, check, read) {
+  for (const base of SOURCES) {
+    try {
+      const res = await fetch(base + path, { signal: AbortSignal.timeout(15000) });
+      if (!res.ok) continue;
+      const data = await read(res);
+      if (await check(data)) return data;
+    } catch {}
   }
+  return null;
 }
-async function rBytes(path) {
-  try {
-    const res = await fetch(path, { signal: AbortSignal.timeout(15000) });
-    if (!res.ok) throw new Error(String(res.status));
-    return new Uint8Array(await res.arrayBuffer());
-  } catch {
-    return null;
+async function isCoinbaseTx(txid) {
+  for (const base of ["https://mempool.space/api", "https://blockstream.info/api"]) {
+    try {
+      const res = await fetch(`${base}/tx/${txid}`, { signal: AbortSignal.timeout(15000) });
+      if (!res.ok) continue;
+      const tx = await res.json();
+      if (tx.txid === txid && typeof tx.vin?.[0]?.is_coinbase === "boolean") return tx.vin[0].is_coinbase;
+    } catch {}
   }
+  return null;
 }
 async function maybeGunzip(bytes) {
   if (bytes && bytes.length >= 2 && bytes[0] === 0x1f && bytes[1] === 0x8b) {
@@ -196,7 +203,10 @@ async function parseBlockCoinbase(hex) {
 function row(kind, tag, text) {
   const el = document.createElement("div");
   el.className = "check " + kind;
-  el.innerHTML = `<span class="tag">${tag}</span>${text}`;
+  const label = document.createElement("span");
+  label.className = "tag";
+  label.textContent = tag;
+  el.append(label, String(text));
   out.appendChild(el);
 }
 
@@ -206,12 +216,12 @@ async function verify() {
   const id = $("id").value.trim().toLowerCase();
   const snaps = ($("snap").value.trim() || DEFAULT_SNAPS.join(",")).toLowerCase().split(",").map((s) => s.trim()).filter(Boolean);
   if (!Number.isInteger(height) || height < 0) return row("bad", "FAIL", "height must be a non-negative integer.");
+  if (snaps.some((s) => !/^[0-9a-f]{64}i\d+$/.test(s))) return row("bad", "FAIL", "snapshot id must be <txid>i<index>.");
   if (!/^[0-9a-f]{64}i\d+$/.test(id)) return row("bad", "FAIL", "inscription id must be <txid>i<index>.");
   $("go").disabled = true;
   try {
-    const infoRaw = await rText(`/r/inscription/${id}`);
-    if (!infoRaw) return row("bad", "FAIL", "could not read /r/inscription (recursive endpoints unavailable?).");
-    const info = JSON.parse(infoRaw);
+    const info = await firstOk(`/r/inscription/${id}`, (d) => d && d.id === id && "delegate" in d && Number.isInteger(d.height), (r) => r.json());
+    if (!info) return row("skip", "UNAVAILABLE", "could not reach a public ord source. Try again later.");
     const confirmed = Number(info.height || 0);
     const number = Number(info.number || 0);
     const delegate = info.delegate || "";
@@ -225,31 +235,26 @@ async function verify() {
     row(ctype.startsWith("text/plain") ? "ok" : "bad", ctype.startsWith("text/plain") ? "OK" : "FAIL", `content-type: ${ctype || "(none)"}`);
     row(clen >= 6 && clen <= 16 ? "ok" : "bad", clen >= 6 && clen <= 16 ? "OK" : "FAIL", `content-length: ${clen}`);
 
-    const body = await rText(`/content/${id}`);
+    const body = await firstOk(`/content/${id}`, (d) => new TextEncoder().encode(d).length === clen, (r) => r.text());
+    if (body === null) return row("skip", "UNAVAILABLE", "could not read the inscription text. Try again later.");
     const match = /^(0|[1-9][0-9]*)\.seal\n?$/.exec(body);
     const named = match ? Number(match[1]) : -1;
     row(match ? "ok" : "bad", match ? "OK" : "FAIL", `text: ${JSON.stringify(body)}`);
     row(named === height ? "ok" : "bad", named === height ? "OK" : "FAIL", `named height ${named} == ${height}`);
     row(height <= confirmed ? "ok" : "bad", height <= confirmed ? "OK" : "FAIL", `height ${height} <= confirmed ${confirmed}`);
 
-    const blockHexRaw = await rText(`/r/block/${confirmed}`);
-    let coinbase = "";
-    if (blockHexRaw) {
-      let hex = blockHexRaw;
-      try { const d = JSON.parse(hex); if (typeof d === "string") hex = d; } catch {}
-      if (/^[0-9a-fA-F]+$/.test(hex.trim())) {
-        try { coinbase = await parseBlockCoinbase(hex); } catch {}
-      }
+    let cb = await isCoinbaseTx(txid);
+    if (cb === null) {
+      const raw = await firstOk(`/r/block/${confirmed}`, (d) => d.length > 160, async (r) => (await r.text()).replace(/"/g, "").trim());
+      if (raw && /^[0-9a-fA-F]+$/.test(raw)) { try { cb = (await parseBlockCoinbase(raw)) === txid; } catch {} }
     }
-    if (coinbase) {
-      row(txid !== coinbase ? "ok" : "bad", txid !== coinbase ? "OK" : "FAIL", `non-coinbase: tx ${txid.slice(0, 12)}… vs coinbase ${coinbase.slice(0, 12)}…`);
-    } else {
-      row("skip", "SKIP", "coinbase check: could not parse /r/block");
-    }
+    if (cb === null) row("skip", "SKIP", "coinbase check: no source available");
+    else row(cb ? "bad" : "ok", cb ? "FAIL" : "OK", cb ? "coinbase transaction" : "not a coinbase transaction");
 
+    let proven = false;
     if (snaps.length) {
       for (const snap of snaps) {
-        const snapBytes = await rBytes(`/content/${snap}`);
+        const snapBytes = await firstOk(`/content/${snap}`, (d) => d.length > 0, async (r) => new Uint8Array(await r.arrayBuffer()));
         if (!snapBytes) {
           row("bad", "FAIL", `snapshot ${snap.slice(0, 12)}…: could not read content`);
           continue;
@@ -272,12 +277,15 @@ async function verify() {
           } else {
             row("ok", "OK (v1)", `snapshot ${snap.slice(0, 12)}… legacy, no snapshot_digest`);
           }
-          if (height < d0) {
-            const entry = seals[String(height)];
+          const entry = seals[String(height)];
+          if (entry) {
             const entryOk = entry === id;
-            row(entryOk ? "ok" : "bad", entryOk ? "OK" : "FAIL", `snapshot ${snap.slice(0, 12)}… entry[${height}] = ${entry ? entry.slice(0, 12) + "…" : "(none)"}`);
+            if (entryOk && rootOk && DEFAULT_SNAPS.includes(snap)) proven = true;
+            row(entryOk ? "ok" : "bad", entryOk ? "OK" : "FAIL", `snapshot ${snap.slice(0, 12)}… entry[${height}] = ${String(entry).slice(0, 12)}…`);
+          } else if (confirmed <= d0) {
+            row("bad", "FAIL", `snapshot ${snap.slice(0, 12)}… has no entry for ${height}`);
           } else {
-            row("skip", "SKIP", `snapshot ${snap.slice(0, 12)}…: height ${height} >= d0 ${d0}, not covered`);
+            row("skip", "SKIP", `snapshot ${snap.slice(0, 12)}…: confirmed in ${confirmed}, after cutoff ${d0}`);
           }
         } catch (e) {
           row("bad", "FAIL", `snapshot ${snap.slice(0, 12)}… parse: ${e.message}`);
@@ -287,10 +295,23 @@ async function verify() {
       row("skip", "SKIP", "snapshot check skipped (no snapshot id)");
     }
 
+    if (!proven) {
+      let listed;
+      try {
+        const res = await fetch("https://sealprotocol.art/seals.json", { signal: AbortSignal.timeout(15000) });
+        if (res.ok) listed = (await res.json()).find((s) => s.height === height)?.id || "";
+      } catch {}
+      if (listed === undefined) row("skip", "SKIP", "live list: not reachable");
+      else {
+        if (listed === id) proven = true;
+        row(proven ? "ok" : "bad", proven ? "OK" : "FAIL", `live list: ${listed ? listed.slice(0, 12) + "…" : "no entry"} for ${height}`);
+      }
+    }
+
     const bad = out.querySelectorAll(".check.bad").length;
     const overall = document.createElement("div");
-    overall.className = "overall " + (bad ? "bad" : "ok");
-    overall.textContent = bad ? `INVALID (${bad} failed)` : "VALID SEAL";
+    overall.className = "overall " + (bad || !proven ? "bad" : "ok");
+    overall.textContent = bad ? `INVALID (${bad} failed)` : proven ? "VALID .seal" : "NOT CONFIRMED (first is first could not be checked)";
     out.appendChild(overall);
   } catch (e) {
     row("bad", "FAIL", e.message);
