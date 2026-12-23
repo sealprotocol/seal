@@ -75,6 +75,20 @@ A page on any site can read the public list and draw one `.seal`.
 </script>
 ```
 
+## Marketplace files
+
+Seal Protocol publishes every confirmed `.seal` as three static files. A page on any site can read them.
+
+- `https://sealprotocol.art/api/v1/ids.txt` — one inscription id per line
+- `https://sealprotocol.art/api/v1/seals.json` — `name` is `Seal Protocol`, `count` is the number of entries, and `items` is the list
+- `https://sealprotocol.art/api/v1/glyph/{height}.svg` — the picture of that `.seal`
+
+The `name` of an item is the text `{height}.seal`. `image` is the absolute URL of its picture.
+
+```bash
+curl -s https://sealprotocol.art/api/v1/seals.json
+```
+
 ## Wallet
 
 Insert `glyph.js`.
