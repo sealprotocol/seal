@@ -124,8 +124,7 @@ export function addHistory(entries) {
 // A listing is dropped when it is sold or cancelled. A missing file is not an
 // error: nothing is for sale until the file says so.
 export async function loadListings() {
-  const local = location.hostname === "localhost" || location.hostname === "127.0.0.1";
-  const url = local ? "https://dev.sealprotocol.art/listings.json" : "/listings.json";
+  const url = "/listings.json";
   try {
     const response = await fetch(url, { cache: "no-store" });
     if (!response.ok) return new Map();

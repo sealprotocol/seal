@@ -38,11 +38,23 @@ def body_text(body):
     return body.decode("utf-8")
 
 
-def seal_height(body, content_type, content_encoding, inscription_number, genesis_height):
+def seal_height(body, content_type, content_encoding, inscription_number, genesis_height, delegate=None, is_coinbase=False):
     """Return the named height, or None when the inscription is not a seal."""
+    if delegate:
+        return None
+    if is_coinbase:
+        return None
     if inscription_number is None or int(inscription_number) < 0:
         return None
     if content_encoding:
+        return None
+    if genesis_height is None:
+        return None
+    try:
+        genesis = int(genesis_height)
+    except (TypeError, ValueError):
+        return None
+    if genesis <= 0:
         return None
     media = (content_type or "").split(";", 1)[0].strip().lower()
     if media != "text/plain":
@@ -55,7 +67,7 @@ def seal_height(body, content_type, content_encoding, inscription_number, genesi
     if not match:
         return None
     height = int(match.group(1))
-    if int(genesis_height) < height:
+    if genesis < height:
         return None
     return height
 
@@ -65,8 +77,11 @@ class SealIndex:
         self.conn = conn
         self.conn.executescript(SCHEMA_SQLITE)
 
-    def index(self, body, content_type, content_encoding, inscription_number, genesis_height, inscription_id):
-        height = seal_height(body, content_type, content_encoding, inscription_number, genesis_height)
+    def index(self, body, content_type, content_encoding, inscription_number, genesis_height, inscription_id, delegate=None, is_coinbase=False):
+        height = seal_height(
+            body, content_type, content_encoding, inscription_number, genesis_height,
+            delegate=delegate, is_coinbase=is_coinbase,
+        )
         if height is None:
             return None
         number = int(inscription_number)

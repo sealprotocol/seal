@@ -47,6 +47,23 @@ const DEFAULT_SNAPS = [
   "45fb84bc7c0cd2f2be3a0d3e5b06daa7fba358d1e64edf82be08240b1244b699i0",
   "145115024c23645db33307ca30371289cb5e7a944f81c2aebbfecc8c8eab2e47i0",
 ];
+const SNAP_VERSION = {
+  "45fb84bc7c0cd2f2be3a0d3e5b06daa7fba358d1e64edf82be08240b1244b699i0": 1,
+  "145115024c23645db33307ca30371289cb5e7a944f81c2aebbfecc8c8eab2e47i0": 1,
+};
+function mediaType(value) {
+  return String(value || "").split(";")[0].trim().toLowerCase();
+}
+function inscriptionIndexOk(id) {
+  const match = /^[0-9a-f]{64}i(\d+)$/.exec(id);
+  if (!match) return false;
+  try {
+    const index = BigInt(match[1]);
+    return index >= 0n && index <= 4294967295n;
+  } catch (error) {
+    return false;
+  }
+}
 
 function hexBytes(hex) {
   const clean = hex.trim().toLowerCase();
@@ -99,9 +116,11 @@ async function maybeGunzip(bytes) {
 function parseId(id) {
   const m = /^([0-9a-f]{64})i(\d+)$/.exec(id);
   if (!m) throw new Error("bad inscription id");
+  const index = BigInt(m[2]);
+  if (index < 0n || index > 4294967295n) throw new Error("bad inscription id");
   const txid = hexBytes(m[1]);
   const idx = new Uint8Array(4);
-  new DataView(idx.buffer).setUint32(0, Number(m[2]), false);
+  new DataView(idx.buffer).setUint32(0, Number(index), false);
   return { txid, idx };
 }
 async function sealLeaf(height, id, version) {
@@ -217,7 +236,7 @@ async function verify() {
   const snaps = ($("snap").value.trim() || DEFAULT_SNAPS.join(",")).toLowerCase().split(",").map((s) => s.trim()).filter(Boolean);
   if (!Number.isInteger(height) || height < 0) return row("bad", "FAIL", "height must be a non-negative integer.");
   if (snaps.some((s) => !/^[0-9a-f]{64}i\d+$/.test(s))) return row("bad", "FAIL", "snapshot id must be <txid>i<index>.");
-  if (!/^[0-9a-f]{64}i\d+$/.test(id)) return row("bad", "FAIL", "inscription id must be <txid>i<index>.");
+  if (!/^[0-9a-f]{64}i\d+$/.test(id) || !inscriptionIndexOk(id)) return row("bad", "FAIL", "inscription id must be <txid>i<index> with index 0..4294967295.");
   $("go").disabled = true;
   try {
     const info = await firstOk(`/r/inscription/${id}`, (d) => d && d.id === id && "delegate" in d && Number.isInteger(d.height), (r) => r.json());
@@ -226,13 +245,14 @@ async function verify() {
     const number = Number(info.number || 0);
     const delegate = info.delegate || "";
     const ctype = String(info.content_type || "");
+    const plain = mediaType(ctype) === "text/plain";
     const clen = Number(info.content_length || 0);
     const txid = id.split("i")[0];
 
     row(delegate ? "bad" : "ok", delegate ? "FAIL" : "OK", `delegate: ${delegate || "none"}`);
     row(number >= 0 ? "ok" : "bad", number >= 0 ? "OK" : "FAIL", `number: ${number}`);
     row(confirmed > 0 ? "ok" : "bad", confirmed > 0 ? "OK" : "FAIL", `confirmed block: ${confirmed}`);
-    row(ctype.startsWith("text/plain") ? "ok" : "bad", ctype.startsWith("text/plain") ? "OK" : "FAIL", `content-type: ${ctype || "(none)"}`);
+    row(plain ? "ok" : "bad", plain ? "OK" : "FAIL", `content-type: ${ctype || "(none)"}`);
     row(clen >= 6 && clen <= 16 ? "ok" : "bad", clen >= 6 && clen <= 16 ? "OK" : "FAIL", `content-length: ${clen}`);
 
     const body = await firstOk(`/content/${id}`, (d) => new TextEncoder().encode(d).length === clen, (r) => r.text());
@@ -243,13 +263,16 @@ async function verify() {
     row(named === height ? "ok" : "bad", named === height ? "OK" : "FAIL", `named height ${named} == ${height}`);
     row(height <= confirmed ? "ok" : "bad", height <= confirmed ? "OK" : "FAIL", `height ${height} <= confirmed ${confirmed}`);
 
+    let coinbaseUnchecked = false;
     let cb = await isCoinbaseTx(txid);
     if (cb === null) {
       const raw = await firstOk(`/r/block/${confirmed}`, (d) => d.length > 160, async (r) => (await r.text()).replace(/"/g, "").trim());
       if (raw && /^[0-9a-fA-F]+$/.test(raw)) { try { cb = (await parseBlockCoinbase(raw)) === txid; } catch {} }
     }
-    if (cb === null) row("skip", "SKIP", "coinbase check: no source available");
-    else row(cb ? "bad" : "ok", cb ? "FAIL" : "OK", cb ? "coinbase transaction" : "not a coinbase transaction");
+    if (cb === null) {
+      coinbaseUnchecked = true;
+      row("skip", "SKIP", "coinbase check: no source available");
+    } else row(cb ? "bad" : "ok", cb ? "FAIL" : "OK", cb ? "coinbase transaction" : "not a coinbase transaction");
 
     let proven = false;
     if (snaps.length) {
@@ -263,7 +286,14 @@ async function verify() {
           const raw = await maybeGunzip(snapBytes);
           const obj = JSON.parse(new TextDecoder().decode(raw));
           const seals = obj.seals || {};
-          const version = obj.snapshot_digest ? 2 : 1;
+          const sealKeys = seals && typeof seals === "object" && !Array.isArray(seals) ? Object.keys(seals) : [];
+          const keysOk = sealKeys.length > 0 && sealKeys.every((key) => /^(0|[1-9][0-9]*)$/.test(key));
+          const countOk = Number(obj.count) === sealKeys.length;
+          if (!keysOk || !countOk) {
+            row("bad", "FAIL", `snapshot ${snap.slice(0, 12)}…: seal keys or count do not match`);
+            continue;
+          }
+          const version = Object.prototype.hasOwnProperty.call(SNAP_VERSION, snap) ? SNAP_VERSION[snap] : (obj.snapshot_digest ? 2 : 1);
           const rootBytes = await snapshotRoot(seals, version);
           const root = toHex(rootBytes);
           const rootOk = obj.p === "seal" && obj.op === "snapshot" && root === String(obj.seal_root || "").toLowerCase();
@@ -310,8 +340,8 @@ async function verify() {
 
     const bad = out.querySelectorAll(".check.bad").length;
     const overall = document.createElement("div");
-    overall.className = "overall " + (bad || !proven ? "bad" : "ok");
-    overall.textContent = bad ? `INVALID (${bad} failed)` : proven ? "VALID .seal" : "NOT CONFIRMED (first is first could not be checked)";
+    overall.className = "overall " + (bad || !proven || coinbaseUnchecked ? "bad" : "ok");
+    overall.textContent = bad ? `INVALID (${bad} failed)` : (coinbaseUnchecked || !proven) ? "NOT CONFIRMED (first is first could not be checked)" : "VALID .seal";
     out.appendChild(overall);
   } catch (e) {
     row("bad", "FAIL", e.message);

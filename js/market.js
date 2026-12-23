@@ -45,7 +45,7 @@ const selectedListings = new Set(); // "kind:height" keys selected for a batch b
 // because market.py and seals.json are mainnet-only. For testing only. ---
 function netParam() {
   const host = location.hostname;
-  const testable = host === "dev.sealprotocol.art" || host === "localhost" || host === "127.0.0.1";
+  const testable = host === "localhost" || host === "127.0.0.1";
   if (!testable) return "";
   const net = new URLSearchParams(location.search).get("net");
   if (["testnet3", "testnet4", "signet"].includes(net)) {
@@ -2562,8 +2562,7 @@ yourFilters?.addEventListener("click", (event) => {
 // --- Load ---
 
 async function load() {
-  const local = location.hostname === "localhost" || location.hostname === "127.0.0.1";
-  const sealsUrl = local ? "https://dev.sealprotocol.art/seals.json" : "/seals.json";
+  const sealsUrl = "/seals.json";
   const [sealsRes, listingsMap] = await Promise.all([
     fetch(sealsUrl, { cache: "no-store" }).catch(() => null),
     loadListingsForMarket(),

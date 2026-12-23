@@ -28,18 +28,34 @@ function bytesToHex(bytes) {
   return Array.from(bytes).map((byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
+const U64_MAX = (1n << 64n) - 1n;
+
 function u64be(value) {
+  let n;
+  try {
+    n = BigInt(value);
+  } catch (error) {
+    throw new Error("bad height");
+  }
+  if (n < 0n || n > U64_MAX) throw new Error("bad height");
   const out = new Uint8Array(8);
-  new DataView(out.buffer).setBigUint64(0, BigInt(value), false);
+  new DataView(out.buffer).setBigUint64(0, n, false);
   return out;
 }
 
 function parseId(inscriptionId) {
   const match = /^([0-9a-f]{64})i(\d+)$/i.exec(String(inscriptionId).trim());
   if (!match) throw new Error("bad inscription id");
-  const index = new Uint8Array(4);
-  new DataView(index.buffer).setUint32(0, Number(match[2]), false);
-  return concat([hexToBytes(match[1]), index]);
+  let index;
+  try {
+    index = BigInt(match[2]);
+  } catch (error) {
+    throw new Error("bad inscription id");
+  }
+  if (index < 0n || index > 4294967295n) throw new Error("bad inscription id");
+  const indexBytes = new Uint8Array(4);
+  new DataView(indexBytes.buffer).setUint32(0, Number(index), false);
+  return concat([hexToBytes(match[1]), indexBytes]);
 }
 
 async function sha256(bytes) {
@@ -71,8 +87,10 @@ export async function snapshotDigest(cutoffHeight, merkleRoot) {
 }
 
 export async function verifyProof(merkleRoot, height, inscriptionId, proof) {
+  if (!Array.isArray(proof)) return false;
   let node = await leafHash(height, inscriptionId);
   for (const step of proof) {
+    if (!step || (step.direction !== "left" && step.direction !== "right")) return false;
     const sibling = hexToBytes(step.hash);
     if (sibling.length !== 32) return false;
     node = step.direction === "left" ? await parentHash(sibling, node) : await parentHash(node, sibling);
@@ -81,7 +99,16 @@ export async function verifyProof(merkleRoot, height, inscriptionId, proof) {
 }
 
 export async function verifySnapshot(commitment) {
-  const proofOk = await verifyProof(commitment.merkle_root, commitment.height, commitment.id, commitment.proof);
-  const digest = await snapshotDigest(commitment.cutoff_height, commitment.merkle_root);
+  if (!commitment || typeof commitment !== "object") return false;
+  const root = commitment.merkle_root != null && commitment.merkle_root !== ""
+    ? commitment.merkle_root
+    : commitment.root;
+  if (root == null || root === "") return false;
+  const height = BigInt(commitment.height);
+  const cutoff = BigInt(commitment.cutoff_height);
+  if (height < 0n || cutoff < 0n || height > U64_MAX || cutoff > U64_MAX) throw new Error("bad height");
+  if (height >= cutoff) return false;
+  const proofOk = await verifyProof(root, commitment.height, commitment.id, commitment.proof);
+  const digest = await snapshotDigest(commitment.cutoff_height, root);
   return proofOk && digest === String(commitment.snapshot_digest).toLowerCase();
 }

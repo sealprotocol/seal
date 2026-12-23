@@ -28,6 +28,23 @@ The first is the earliest confirmed inscription of that exact text. The lowest i
 
 There is no parent inscription. Copying this note does not create a seal. Only the text does.
 
+## Canonical rules and edge cases
+
+The lowest inscription number wins. These are not seals:
+
+- an inscription number below 0
+- a delegate that is not empty
+- an inscription in a coinbase transaction
+- a content encoding that is not empty (gzip and brotli)
+
+The content type is `text/plain`. Letter case does not matter. A parameter after `;` is ignored, so `text/plain;charset=utf-8` is `text/plain`. In Python, match the body with `fullmatch`, not `match` or `search`.
+
+Checklist:
+
+- Always check the inscription id against `ids.txt`, or against your own indexer.
+- Pass the block hash to `glyphSvg`. Never pass the inscription id.
+- Do not serve `/content/*` from the domain where the wallet connects.
+
 ## The picture
 
 `glyphSvg` returns the picture of the block named by the text. The block hash, the timestamp, the transaction count, and the height are the inputs. The same inputs always return the same picture.

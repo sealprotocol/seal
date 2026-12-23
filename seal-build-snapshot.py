@@ -93,16 +93,21 @@ def chain_text(path, timeout=20):
     raise RuntimeError(path) from last
 
 
+def media_type(content_type):
+    return str(content_type or "").split(";", 1)[0].strip().lower()
+
+
 def coinbase_txid(height):
     with _coinbase_lock:
         if height in _coinbase_cache:
             return _coinbase_cache[height]
-    txid = ""
     try:
         block_hash = chain_text(f"/block-height/{height}")
         txid = chain_text(f"/block/{block_hash}/txid/0").lower()
-    except Exception:
-        txid = ""
+    except Exception as error:
+        raise RuntimeError(f"coinbase check failed for block {height}") from error
+    if not txid:
+        raise RuntimeError(f"coinbase check failed for block {height}")
     with _coinbase_lock:
         _coinbase_cache[height] = txid
     return txid
@@ -126,9 +131,11 @@ def verify_seal(seal, d0):
     confirmed = int(info.get("height") or 0)
     if not confirmed:
         return None
+    if str(info.get("content_encoding") or "").strip():
+        return None
     content_type = str(info.get("content_type") or "")
     length = int(info.get("content_length") or 0)
-    if not content_type.startswith("text/plain") or not 6 <= length <= 16:
+    if media_type(content_type) != "text/plain" or not 6 <= length <= 16:
         return None
     if height > confirmed:
         return None

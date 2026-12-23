@@ -137,6 +137,7 @@ def main(argv):
                     "height": height,
                     "id": inscription_id,
                     "root": root.hex(),
+                    "merkle_root": root.hex(),
                     "proof": proof(levels, index),
                 }
                 if cutoff is not None:
