@@ -216,6 +216,7 @@ def main():
         "d0": args.d0,
         "count": len(ordered),
         "seal_root": root.hex(),
+        "snapshot_digest": module.snapshot_digest(args.d0, root).hex(),
         "prev_root": args.prev_root.lower(),
         "seals": ordered,
     }
@@ -227,6 +228,7 @@ def main():
         "d0": args.d0,
         "count": len(ordered),
         "seal_root": root.hex(),
+        "snapshot_digest": module.snapshot_digest(args.d0, root).hex(),
         "prev_root": args.prev_root.lower(),
         "snapshot_sha256": hashlib.sha256(snapshot_path.read_bytes()).hexdigest(),
         "updated": int(time.time()),

@@ -18,6 +18,8 @@ Content type `text/plain;charset=utf-8`. The body is UTF-8 and matches this, and
 
 `0.seal` is the seal of block 0. `00.seal`, `0.Seal`, and `0.seal ` are not seals. One trailing newline is allowed.
 
+The inscription number is `>= 0`. A cursed inscription (number below 0, from before the Jubilee) is not a seal. The content encoding is empty. A gzip or brotli body is not a seal. The bytes are raw UTF-8.
+
 The number is a block height that already exists when the inscription is confirmed. A text that names a height still ahead of the chain is not a seal.
 
 ## The first
@@ -128,3 +130,32 @@ paid by whoever sends the transaction. The optional support donation (minimum
 | File | Insert it | Do not insert it |
 | --- | --- | --- |
 | `glyph.js` | Wallet, scan, an explorer that draws, marketplace | An explorer that shows text only |
+| `seal_index.py` | An indexer | A wallet that already knows which inscription is first |
+| `verify-proof.js` | A client that checks a Merkle proof and `snapshot_digest` | An indexer |
+| `test-vectors.json` | A test suite | A production page |
+
+## Index
+
+`seal_index.py` is the indexer rule. `seal_height` is the pure check. `SealIndex` writes SQLite. `SCHEMA_POSTGRES` is the same table for Postgres.
+
+A row is stored only when all of these hold:
+
+- `inscription_number >= 0`
+- content type `text/plain` (a charset parameter is allowed)
+- content encoding empty (gzip and br are rejected)
+- body is UTF-8 and matches `^(0|[1-9][0-9]*)\.seal\n?$`
+- `genesis_height >= height`
+
+`UNIQUE(height)`. The lowest `inscription_number` is the seal. A later copy returns nothing. `rollback_reorg(from_block_height)` deletes every row whose `genesis_height` is at least that height.
+
+## Proof
+
+`verify-proof.js` uses the same hashes as `seal-snapshot.py`.
+
+- Leaf: `SHA256(0x00 || "seal" || height_8be || inscription_id_36bytes)`
+- Internal node: `SHA256(0x01 || left || right)`
+- `snapshot_digest`: `SHA256(0x02 || "seal-snapshot" || cutoff_height_8be || merkle_root)`
+
+`verifyProof(merkleRoot, height, id, proof)` checks one leaf. `verifySnapshot(commitment)` also checks `snapshot_digest`. `cutoff_height` is d0. The snapshot covers heights below it.
+
+`test-vectors.json` holds the valid and invalid indexer cases, one `glyphSvg` of block 0, and one Merkle root and proof built from `seals.json`.

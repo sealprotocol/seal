@@ -38,7 +38,7 @@
   <input class="snap" id="snap" placeholder="snapshot inscription id(s), comma-separated (optional)">
 </div>
 <div id="out"></div>
-<div class="note">Rules: text <code>^(0|[1-9][0-9]*)\.seal\n?$</code>, height already exists when confirmed (<code>height &lt;= confirmed</code>), not coinbase, first is first. The snapshot check recomputes <code>seal_root</code> from the snapshot inscription and compares the entry for the height.</div>
+<div class="note">Rules: text <code>^(0|[1-9][0-9]*)\.seal\n?$</code>, height already exists when confirmed (<code>height &lt;= confirmed</code>), not coinbase, first is first. The snapshot check recomputes the domain-separated Merkle root (<code>SHA256(0x00||"seal"||height||id)</code>, <code>SHA256(0x01||left||right)</code>) and <code>snapshot_digest = SHA256(0x02||"seal-snapshot"||d0||root)</code>.</div>
 
 <script>
 const $ = (id) => document.getElementById(id);
@@ -99,29 +99,41 @@ function parseId(id) {
 }
 async function sealLeaf(height, id) {
   const { txid, idx } = parseId(id);
-  const buf = new Uint8Array(48);
-  buf.set(new TextEncoder().encode("seal"), 0);
-  new DataView(buf.buffer).setBigUint64(4, BigInt(height), false);
-  buf.set(txid, 12);
-  buf.set(idx, 44);
+  const buf = new Uint8Array(1 + 4 + 8 + 36);
+  buf[0] = 0x00;
+  buf.set(new TextEncoder().encode("seal"), 1);
+  new DataView(buf.buffer).setBigUint64(5, BigInt(height), false);
+  buf.set(txid, 13);
+  buf.set(idx, 45);
+  return sha256(buf);
+}
+async function hashPair(left, right) {
+  const pair = new Uint8Array(1 + 64);
+  pair[0] = 0x01;
+  pair.set(left, 1);
+  pair.set(right, 33);
+  return sha256(pair);
+}
+async function snapshotDigest(cutoff, rootBytes) {
+  const label = new TextEncoder().encode("seal-snapshot");
+  const buf = new Uint8Array(1 + label.length + 8 + 32);
+  buf[0] = 0x02;
+  buf.set(label, 1);
+  new DataView(buf.buffer).setBigUint64(1 + label.length, BigInt(cutoff), false);
+  buf.set(rootBytes, 1 + label.length + 8);
   return sha256(buf);
 }
 async function snapshotRoot(seals) {
   const entries = Object.entries(seals).map(([h, id]) => [Number(h), id]).sort((a, b) => a[0] - b[0]);
-  if (!entries.length) return "";
+  if (!entries.length) return new Uint8Array();
   let level = await Promise.all(entries.map(([h, id]) => sealLeaf(h, id)));
   while (level.length > 1) {
     if (level.length % 2 === 1) level.push(level[level.length - 1]);
     const next = [];
-    for (let i = 0; i < level.length; i += 2) {
-      const pair = new Uint8Array(64);
-      pair.set(level[i], 0);
-      pair.set(level[i + 1], 32);
-      next.push(await sha256(pair));
-    }
+    for (let i = 0; i < level.length; i += 2) next.push(await hashPair(level[i], level[i + 1]));
     level = next;
   }
-  return toHex(level[0]);
+  return level[0];
 }
 
 async function parseBlockCoinbase(hex) {
@@ -232,10 +244,14 @@ async function verify() {
           const raw = await maybeGunzip(snapBytes);
           const obj = JSON.parse(new TextDecoder().decode(raw));
           const seals = obj.seals || {};
-          const root = await snapshotRoot(seals);
+          const rootBytes = await snapshotRoot(seals);
+          const root = toHex(rootBytes);
           const rootOk = obj.p === "seal" && obj.op === "snapshot" && root === String(obj.seal_root || "").toLowerCase();
           row(rootOk ? "ok" : "bad", rootOk ? "OK" : "FAIL", `snapshot ${snap.slice(0, 12)}… root ${root.slice(0, 16)}… == ${String(obj.seal_root || "").slice(0, 16)}…`);
-          const d0 = Number(obj.d0 || 0);
+          const d0 = Number(obj.d0 ?? obj.cutoff_height ?? 0);
+          const digest = toHex(await snapshotDigest(d0, rootBytes));
+          const digestOk = digest === String(obj.snapshot_digest || "").toLowerCase();
+          row(digestOk ? "ok" : "bad", digestOk ? "OK" : "FAIL", `snapshot_digest ${digest.slice(0, 16)}… == ${String(obj.snapshot_digest || "").slice(0, 16)}…`);
           if (height < d0) {
             const entry = seals[String(height)];
             const entryOk = entry === id;

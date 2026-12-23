@@ -1,0 +1,169 @@
+{
+  "index": [
+    {
+      "name": "0.seal",
+      "body": "0.seal",
+      "content_type": "text/plain;charset=utf-8",
+      "content_encoding": "",
+      "inscription_number": 10,
+      "genesis_height": 971633,
+      "inscription_id": "d4f7d96eb1d3ecc621c1d000f0be451d220bdee29921f6d799adb61b86c8e369i0",
+      "expect": 0
+    },
+    {
+      "name": "971633.seal",
+      "body": "971633.seal",
+      "content_type": "text/plain",
+      "content_encoding": "",
+      "inscription_number": 11,
+      "genesis_height": 971633,
+      "inscription_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaai0",
+      "expect": 971633
+    },
+    {
+      "name": "trailing newline",
+      "body": "2.seal\n",
+      "content_type": "text/plain;charset=utf-8",
+      "content_encoding": "",
+      "inscription_number": 12,
+      "genesis_height": 971633,
+      "inscription_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbi0",
+      "expect": 2
+    },
+    {
+      "name": "00.seal",
+      "body": "00.seal",
+      "content_type": "text/plain",
+      "content_encoding": "",
+      "inscription_number": 13,
+      "genesis_height": 971633,
+      "inscription_id": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccci0",
+      "expect": null
+    },
+    {
+      "name": "0.Seal",
+      "body": "0.Seal",
+      "content_type": "text/plain",
+      "content_encoding": "",
+      "inscription_number": 14,
+      "genesis_height": 971633,
+      "inscription_id": "ddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddi0",
+      "expect": null
+    },
+    {
+      "name": "0.seal space",
+      "body": "0.seal ",
+      "content_type": "text/plain",
+      "content_encoding": "",
+      "inscription_number": 15,
+      "genesis_height": 971633,
+      "inscription_id": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeei0",
+      "expect": null
+    },
+    {
+      "name": "future block",
+      "body": "980000.seal",
+      "content_type": "text/plain",
+      "content_encoding": "",
+      "inscription_number": 16,
+      "genesis_height": 971633,
+      "inscription_id": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffi0",
+      "expect": null
+    },
+    {
+      "name": "duplicate",
+      "body": "0.seal",
+      "content_type": "text/plain",
+      "content_encoding": "",
+      "inscription_number": 20,
+      "genesis_height": 971633,
+      "inscription_id": "1111111111111111111111111111111111111111111111111111111111111111i0",
+      "expect": null
+    },
+    {
+      "name": "inscription_number < 0",
+      "body": "3.seal",
+      "content_type": "text/plain",
+      "content_encoding": "",
+      "inscription_number": -1,
+      "genesis_height": 971633,
+      "inscription_id": "2222222222222222222222222222222222222222222222222222222222222222i0",
+      "expect": null
+    },
+    {
+      "name": "content_encoding gzip",
+      "body": "4.seal",
+      "content_type": "text/plain",
+      "content_encoding": "gzip",
+      "inscription_number": 21,
+      "genesis_height": 971633,
+      "inscription_id": "3333333333333333333333333333333333333333333333333333333333333333i0",
+      "expect": null
+    },
+    {
+      "name": "content_encoding br",
+      "body": "5.seal",
+      "content_type": "text/plain",
+      "content_encoding": "br",
+      "inscription_number": 22,
+      "genesis_height": 971633,
+      "inscription_id": "4444444444444444444444444444444444444444444444444444444444444444i0",
+      "expect": null
+    }
+  ],
+  "rollback": {
+    "from_block_height": 971633,
+    "remaining_height": null
+  },
+  "glyph": {
+    "block": {
+      "id": "000000000019d6689c085ae165831e934ff763ae46a2a6c172b3f1b60a8ce26f",
+      "height": 0,
+      "timestamp": 1231006505,
+      "tx_count": 1
+    },
+    "svg": "\n    <svg xmlns=\"http://www.w3.org/2000/svg\" width=\"2048\" height=\"2048\" viewBox=\"0 0 160 160\" role=\"img\" aria-label=\"Seal of the block\">\n      <circle cx=\"80\" cy=\"80\" r=\"72\" fill=\"none\" stroke=\"#3a2a16\" stroke-width=\"2\"/>\n      <circle cx=\"80\" cy=\"80\" r=\"60\" fill=\"none\" stroke=\"#c9a227\" stroke-width=\"1.5\"/><circle cx=\"80\" cy=\"80\" r=\"50\" fill=\"none\" stroke=\"#c9a227\" stroke-width=\"1.5\"/><circle cx=\"80\" cy=\"80\" r=\"40\" fill=\"none\" stroke=\"#c9a227\" stroke-width=\"1.5\"/><circle cx=\"80\" cy=\"80\" r=\"30\" fill=\"none\" stroke=\"#c9a227\" stroke-width=\"1.5\"/>\n      <path d=\"M 80.0 8.0 A 72 72 0 0 1 152.0 80.6\" fill=\"none\" stroke=\"#f7931a\" stroke-width=\"3\" stroke-linecap=\"round\"/>\n      <line x1=\"80\" y1=\"72.0\" x2=\"80\" y2=\"88.0\" stroke=\"#c9a227\" stroke-width=\"2\"/>\n      <rect x=\"43\" y=\"29\" width=\"10\" height=\"10\" rx=\"1\" fill=\"#f7931a\"/><rect x=\"127\" y=\"29\" width=\"10\" height=\"10\" rx=\"1\" fill=\"#f7931a\"/><rect x=\"57\" y=\"29\" width=\"10\" height=\"10\" rx=\"1\" fill=\"#f7931a\"/><rect x=\"113\" y=\"29\" width=\"10\" height=\"10\" rx=\"1\" fill=\"#f7931a\"/><rect x=\"71\" y=\"29\" width=\"10\" height=\"10\" rx=\"1\" fill=\"#f7931a\"/><rect x=\"99\" y=\"29\" width=\"10\" height=\"10\" rx=\"1\" fill=\"#f7931a\"/><rect x=\"43\" y=\"43\" width=\"10\" height=\"10\" rx=\"1\" fill=\"#f7931a\"/><rect x=\"127\" y=\"43\" width=\"10\" height=\"10\" rx=\"1\" fill=\"#f7931a\"/><rect x=\"71\" y=\"43\" width=\"10\" height=\"10\" rx=\"1\" fill=\"#f7931a\"/><rect x=\"99\" y=\"43\" width=\"10\" height=\"10\" rx=\"1\" fill=\"#f7931a\"/><rect x=\"29\" y=\"57\" width=\"10\" height=\"10\" rx=\"1\" fill=\"#f7931a\"/><rect x=\"141\" y=\"57\" width=\"10\" height=\"10\" rx=\"1\" fill=\"#f7931a\"/><rect x=\"43\" y=\"57\" width=\"10\" height=\"10\" rx=\"1\" fill=\"#f7931a\"/><rect x=\"127\" y=\"57\" width=\"10\" height=\"10\" rx=\"1\" fill=\"#f7931a\"/><rect x=\"85\" y=\"57\" width=\"10\" height=\"10\" rx=\"1\" fill=\"#f7931a\"/><rect x=\"29\" y=\"71\" width=\"10\" height=\"10\" rx=\"1\" fill=\"#f7931a\"/><rect x=\"141\" y=\"71\" width=\"10\" height=\"10\" rx=\"1\" fill=\"#f7931a\"/><rect x=\"43\" y=\"71\" width=\"10\" height=\"10\" rx=\"1\" fill=\"#f7931a\"/><rect x=\"127\" y=\"71\" width=\"10\" height=\"10\" rx=\"1\" fill=\"#f7931a\"/><rect x=\"57\" y=\"71\" width=\"10\" height=\"10\" rx=\"1\" fill=\"#f7931a\"/><rect x=\"113\" y=\"71\" width=\"10\" height=\"10\" rx=\"1\" fill=\"#f7931a\"/><rect x=\"71\" y=\"71\" width=\"10\" height=\"10\" rx=\"1\" fill=\"#f7931a\"/><rect x=\"99\" y=\"71\" width=\"10\" height=\"10\" rx=\"1\" fill=\"#f7931a\"/><rect x=\"85\" y=\"71\" width=\"10\" height=\"10\" rx=\"1\" fill=\"#f7931a\"/><rect x=\"71\" y=\"85\" width=\"10\" height=\"10\" rx=\"1\" fill=\"#f7931a\"/><rect x=\"99\" y=\"85\" width=\"10\" height=\"10\" rx=\"1\" fill=\"#f7931a\"/><rect x=\"85\" y=\"85\" width=\"10\" height=\"10\" rx=\"1\" fill=\"#f7931a\"/><rect x=\"43\" y=\"99\" width=\"10\" height=\"10\" rx=\"1\" fill=\"#f7931a\"/><rect x=\"127\" y=\"99\" width=\"10\" height=\"10\" rx=\"1\" fill=\"#f7931a\"/><rect x=\"57\" y=\"99\" width=\"10\" height=\"10\" rx=\"1\" fill=\"#f7931a\"/><rect x=\"113\" y=\"99\" width=\"10\" height=\"10\" rx=\"1\" fill=\"#f7931a\"/><rect x=\"85\" y=\"99\" width=\"10\" height=\"10\" rx=\"1\" fill=\"#f7931a\"/><rect x=\"29\" y=\"113\" width=\"10\" height=\"10\" rx=\"1\" fill=\"#f7931a\"/><rect x=\"141\" y=\"113\" width=\"10\" height=\"10\" rx=\"1\" fill=\"#f7931a\"/><rect x=\"43\" y=\"127\" width=\"10\" height=\"10\" rx=\"1\" fill=\"#f7931a\"/><rect x=\"127\" y=\"127\" width=\"10\" height=\"10\" rx=\"1\" fill=\"#f7931a\"/><rect x=\"71\" y=\"127\" width=\"10\" height=\"10\" rx=\"1\" fill=\"#f7931a\"/><rect x=\"99\" y=\"127\" width=\"10\" height=\"10\" rx=\"1\" fill=\"#f7931a\"/><rect x=\"29\" y=\"141\" width=\"10\" height=\"10\" rx=\"1\" fill=\"#f7931a\"/><rect x=\"141\" y=\"141\" width=\"10\" height=\"10\" rx=\"1\" fill=\"#f7931a\"/><rect x=\"85\" y=\"141\" width=\"10\" height=\"10\" rx=\"1\" fill=\"#f7931a\"/>\n    </svg>\n  "
+  },
+  "merkle": {
+    "cutoff_height": 950001,
+    "height": 0,
+    "id": "d4f7d96eb1d3ecc621c1d000f0be451d220bdee29921f6d799adb61b86c8e369i0",
+    "merkle_root": "ef27754e2286535d4e80f0c9fcfc5c10845e843ae29cf2305e87e83264afd6cc",
+    "snapshot_digest": "3f3c3fa77fd8ca7b8cf166bb659f0af4d8a3e85bd591f2acd6a06b362ac1aad3",
+    "proof_len": 8,
+    "proof": [
+      {
+        "hash": "604d1fbde331f7b51ccf5072038b11e6d12d611246efb221a7f2599ae6e5b5dc",
+        "direction": "right"
+      },
+      {
+        "hash": "5564b945217f02ba1787363c672eec7ee558cd54a140f4fca4e433402a08992f",
+        "direction": "right"
+      },
+      {
+        "hash": "9b75d84dcf1352c2a9b5c230e85a59fe5035e2ad2d66ec5a22556032810a1843",
+        "direction": "right"
+      },
+      {
+        "hash": "6c654c5845d1703b64071553878d2dd597fee593b7f9ebf13cd6272b72749e23",
+        "direction": "right"
+      },
+      {
+        "hash": "fcb04df84045552942dfa73882eaa16c902b74ec182c9f633671723892b6f266",
+        "direction": "right"
+      },
+      {
+        "hash": "f2eddf405d5ac8c938c321d9a528d4d207839731b9f4febc31b117939463e659",
+        "direction": "right"
+      },
+      {
+        "hash": "c22a0c6f55e396ffb3f5b71acc4b0cef4d44102514c9a9afc7e43f5c02057626",
+        "direction": "right"
+      },
+      {
+        "hash": "007489108e020055dcc513744fd44ccb4a811a7ec2eecd4dc8250a5934a27793",
+        "direction": "right"
+      }
+    ]
+  }
+}
