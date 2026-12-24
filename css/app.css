@@ -2472,6 +2472,33 @@ button.inscribe, a.inscribe { border-radius: var(--r-sm); }
 
 /* Reclaim Sats: recover padded sats and consolidate dust. */
 .reclaim-dialog { width: min(760px, calc(100vw - 24px)); max-width: min(760px, calc(100vw - 24px)); }
+.reclaim-dialog[open] { display: flex; flex-direction: column; overflow: hidden; max-height: calc(100vh - 24px); }
+#reclaim-dialog-body { flex: 1 1 auto; min-height: 0; overflow: auto; padding-bottom: 8px; }
+.reclaim-bar { flex: 0 0 auto; display: flex; flex-direction: column; gap: 8px; padding: 10px 0 2px; border-top: 1px solid var(--line); background: var(--bg); }
+.reclaim-bar[hidden] { display: none; }
+.reclaim-bar-info { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; font-family: var(--mono); font-size: 12px; }
+.reclaim-bar-count { color: var(--text); }
+.reclaim-bar-fee, .reclaim-bar-receive, .reclaim-bar-kept { color: var(--muted); }
+.reclaim-bar-error { color: var(--red); }
+.reclaim-bar-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.reclaim-bar-confirm { display: flex; flex-direction: column; gap: 8px; }
+.reclaim-bar-check { display: flex; align-items: flex-start; gap: 8px; color: #d29922; font-size: 12px; cursor: pointer; }
+.reclaim-bar-warn { margin-top: 0; }
+.reclaim-bar-status { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 12px; }
+.reclaim-bar-status .reclaim-copy { min-height: 32px; }
+.reclaim-total { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; margin: 12px 0 8px; }
+.reclaim-total span { color: var(--muted); font-size: 13px; }
+.reclaim-total b { font-family: var(--mono); font-size: 26px; color: var(--text); }
+.reclaim-total-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; }
+.reclaim-row-compact { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 10px; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--panel); }
+.reclaim-row-compact.selected { border-color: var(--orange); }
+.reclaim-row-compact.disabled { opacity: 0.65; }
+.reclaim-row-name { flex: 1 1 auto; min-width: 0; font-family: var(--mono); font-size: 12px; overflow-wrap: anywhere; }
+.reclaim-row-name a { color: var(--orange); text-decoration: none; }
+.reclaim-row-sats { font-family: var(--mono); font-size: 12px; color: var(--text); white-space: nowrap; }
+.reclaim-details { flex: 1 1 100%; font-size: 12px; color: var(--muted); }
+.reclaim-details summary { cursor: pointer; color: var(--muted); font-family: var(--mono); font-size: 11px; }
+.reclaim-details-body { display: flex; flex-direction: column; gap: 4px; margin-top: 6px; }
 .reclaim-head { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 12px; }
 .reclaim-head h3 { margin: 0; font-size: 24px; }
 .reclaim-head p { margin: 4px 0 0; color: var(--muted); font-size: 13px; }
@@ -2612,3 +2639,23 @@ button.inscribe, a.inscribe { border-radius: var(--r-sm); }
 .reclaim-warn { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .reclaim-warn-note { flex: 1 1 10rem; min-width: 0; line-height: 1.35; }
 .reclaim-warn-actions { margin-left: auto; display: inline-flex; gap: 8px; flex: 0 0 auto; }
+
+/* Reclaim: mobile touch targets and wrapping buttons. */
+.reclaim-dialog button.chip,
+.reclaim-dialog button.inscribe {
+  min-height: 44px;
+  white-space: normal;
+  line-height: 1.25;
+  text-align: center;
+}
+.reclaim-dialog .reclaim-warn-actions { flex-wrap: wrap; margin-left: 0; }
+.reclaim-dialog .reclaim-actions { flex-wrap: wrap; }
+@media (max-width: 420px) {
+  .reclaim-dialog { width: calc(100vw - 12px); max-width: calc(100vw - 12px); }
+  .reclaim-dialog .reclaim-warn-actions { width: 100%; }
+  .reclaim-dialog .reclaim-warn-actions .chip { flex: 1 1 auto; }
+  .reclaim-dialog .reclaim-actions .inscribe { width: 100%; }
+  .reclaim-dialog .reclaim-bar-actions .inscribe { width: 100%; }
+  .reclaim-dialog .reclaim-tools { width: 100%; }
+  .reclaim-dialog .reclaim-fee-label { flex: 1 1 auto; }
+}

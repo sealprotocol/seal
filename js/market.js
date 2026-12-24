@@ -1788,7 +1788,7 @@ function openBuyDialog(kind, height) {
 }
 
 async function prepareBuyerCoins({ buyerAddress, buyerPubkey, network, feeRate, setStatus }) {
-  const mod = await import("./inscribe.js?v=14");
+  const mod = await import("./inscribe.js?v=30");
   const signet = network === "signet";
   // Signet has no public indexer for inscribed outpoints: the wallet must be
   // clean. On testnet3/mainnet, exclude the UTXOs that carry inscriptions.

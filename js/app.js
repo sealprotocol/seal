@@ -2117,7 +2117,7 @@ async function inscribeWithWallet(heights, target, onStep) {
   const rate = selectedFeeRate();
   show("result", batch ? `Preparing ${unique.length} inscriptions…` : "Preparing the inscription…");
   try {
-    const mod = await import("./inscribe.js?v=15");
+    const mod = await import("./inscribe.js?v=30");
     const addrs = await getAddresses(connected.id);
     historyScope = addrs.ordinals.address || historyScope;
     try { localStorage.setItem("seal.inscribe.address", historyScope); } catch {}
@@ -2782,7 +2782,7 @@ async function openReclaim() {
     return;
   }
   try {
-    const mod = await import("./reclaim.js?v=2");
+    const mod = await import("./reclaim.js?v=30");
     await mod.openReclaimDialog({ walletId: connected.id, walletName: connected.name, network: INSCRIBE_NET });
   } catch (error) {
     showWalletNote(`Could not open Reclaim Sats: ${error?.message || String(error)}`, true);
@@ -3959,7 +3959,7 @@ function openInscribeDialog(allowEmpty = false) {
   inscribeDialog.classList.toggle("inscribe-studio-dialog", ordered.length > 0);
   inscribeDialogBody.innerHTML = inscribeDialogHtml(ordered);
   if (!inscribeDialog.open) inscribeDialog.showModal();
-  import("./inscribe.js?v=15").then((mod) => mod.preload?.()).catch(() => {});
+  import("./inscribe.js?v=30").then((mod) => mod.preload?.()).catch(() => {});
   renderHistory();
   document.querySelector("#inscribe-dialog-close").focus();
 }
@@ -4396,7 +4396,7 @@ let pendingCommitVsize = 0;
 let historyExpanded = false;
 
 async function renderHistory() {
-  const mod = await import("./inscribe.js?v=15");
+  const mod = await import("./inscribe.js?v=30");
   // The log is per wallet: show it only while a wallet is connected, and only
   // for the current network, so testnet inscriptions never leak onto mainnet.
   if (!connected) {
@@ -4525,7 +4525,7 @@ function showBumpEditor(button) {
 
 async function bumpPendingAt(rate, button) {
   if (!pendingRecord) return;
-  const mod = await import("./inscribe.js?v=15");
+  const mod = await import("./inscribe.js?v=30");
   const record = pendingRecord;
   const net = record.network || "mainnet";
   const label = button.textContent;
@@ -4578,7 +4578,7 @@ async function bumpPendingAt(rate, button) {
 
 async function rebroadcastPending(button) {
   if (!pendingRecord) return;
-  const mod = await import("./inscribe.js?v=15");
+  const mod = await import("./inscribe.js?v=30");
   const record = pendingRecord;
   const net = record.network || "mainnet";
   const label = button.textContent;
@@ -4641,7 +4641,7 @@ inscribeDialogBody.addEventListener("click", async (event) => {
   if (dismiss) {
     const id = dismiss.closest("[data-pending-commit]")?.dataset.pendingCommit || "";
     if (id) {
-      const mod = await import("./inscribe.js?v=15");
+      const mod = await import("./inscribe.js?v=30");
       mod.clearPending(id);
     }
     renderHistory();
@@ -4719,7 +4719,7 @@ function supportWalletPickerHtml(note = "") {
 }
 
 async function supportWithWallet(amountSats) {
-  const mod = await import("./inscribe.js?v=15");
+  const mod = await import("./inscribe.js?v=30");
   const addrs = await getAddresses(connected.id);
   const isMainnetAddr = /^(bc1|[13])/i.test(addrs.payment.address);
   if (INSCRIBE_NET === "mainnet" && !isMainnetAddr) {
@@ -5202,7 +5202,7 @@ async function doConnect(id) {
     yourPage = 1;
     paintWallet(false);
     pulseWalletPill();
-    import("./inscribe.js?v=15").then((mod) => mod.preload?.()).catch(() => {});
+    import("./inscribe.js?v=30").then((mod) => mod.preload?.()).catch(() => {});
     return null;
   } catch (error) {
     walletConnect.disabled = false;

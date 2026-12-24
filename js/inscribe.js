@@ -349,21 +349,53 @@ async function sha256(bytes) {
 // Compare the signed transaction outputs with the planned commit outputs. A
 // wallet that adds or changes an output (e.g. a hidden fee) is rejected before
 // anything is broadcast.
-function verifyOutputs(list, plan, btc, net) {
+function verifyOutputs(list, plan, btc, net, tx = null) {
   if (!plan || !Array.isArray(plan.commitOutputs) || !plan.commitOutputs.length) return;
   const actual = (list || []).map((out) => {
     let address = "";
+    const script = toHex(out.script || new Uint8Array());
     try {
       address = btc.Address(net).encode(btc.OutScript.decode(out.script));
     } catch {
       address = "";
     }
-    return { address, value: String(out.value ?? out.amount ?? "") };
+    return { address, script, value: String(out.value ?? out.amount ?? "") };
   });
-  const expected = plan.commitOutputs.map((out) => ({ address: out.address, value: String(out.value) }));
-  const key = (out) => `${out.address}|${out.value}`;
-  if (actual.length !== expected.length || actual.some((out, index) => key(out) !== key(expected[index]))) {
-    throw new Error("The signed transaction outputs do not match the plan. Aborting to avoid a hidden fee.");
+  const expected = plan.commitOutputs.map((out) => ({
+    address: out.address || "",
+    script: out.script ? String(out.script).toLowerCase() : "",
+    value: String(out.value),
+  }));
+  const mismatch = () => new Error("The signed transaction outputs do not match the plan. Aborting to avoid a hidden fee.");
+  if (actual.length !== expected.length) throw mismatch();
+  for (let index = 0; index < expected.length; index += 1) {
+    const got = actual[index];
+    const want = expected[index];
+    if (want.script) {
+      if (got.script !== want.script || got.value !== want.value) throw mismatch();
+    } else if (got.address !== want.address || got.value !== want.value) {
+      throw mismatch();
+    }
+  }
+  if (Array.isArray(plan.expectedInputs) && tx) {
+    const inputs = tx.inputs || [];
+    if (inputs.length !== plan.expectedInputs.length) {
+      throw new Error("The signed transaction inputs do not match the plan. Aborting.");
+    }
+    for (let index = 0; index < inputs.length; index += 1) {
+      const got = inputs[index];
+      const want = plan.expectedInputs[index];
+      if (toHex(got.txid || new Uint8Array()) !== String(want.txid).toLowerCase() || Number(got.index) !== Number(want.vout)) {
+        throw new Error("The signed transaction inputs do not match the plan. Aborting.");
+      }
+    }
+  }
+  if (plan.expectedFee != null && Array.isArray(plan.inputValues)) {
+    const totalIn = plan.inputValues.reduce((sum, value) => sum + BigInt(value), 0n);
+    const totalOut = (list || []).reduce((sum, out) => sum + BigInt(out.value ?? out.amount ?? 0), 0n);
+    if (totalIn - totalOut !== BigInt(plan.expectedFee)) {
+      throw new Error("The signed transaction fee does not match the plan. Aborting.");
+    }
   }
 }
 
@@ -388,12 +420,12 @@ export async function finalizeCommit(signedPsbt, plan = null) {
     tx = null;
   }
   if (tx) {
-    verifyOutputs(tx.outputs, plan, btc, net);
+    verifyOutputs(tx.outputs, plan, btc, net, tx);
     return { hex: toHex(tx.extract()), txid: tx.id };
   }
   // Raw transaction fallback: txid = sha256d(non-witness serialization).
   const decoded = btc.RawTx.decode(bytes);
-  verifyOutputs(decoded.vout || [], plan, btc, net);
+  verifyOutputs(decoded.vout || [], plan, btc, net, decoded);
   const nonWitness = btc.RawTx.encode({ ...decoded, segwitFlag: false, witnesses: [] });
   const h1 = await sha256(nonWitness);
   const h2 = await sha256(h1);
@@ -723,6 +755,250 @@ export async function buildConsolidatePsbt({ inputs, paymentAddress, feeRate, ne
     outputs,
     network,
   };
+}
+
+// --- Burn reclaim (duplicate bitmaps / free BRC-20 mints) ---
+// A P2TR keypath input is 57.5 vB (230 WU), so the planner and the builder
+// agree on the fee. The old inputVsizeForAddress rounds it to 58 for the
+// other flows; the burn flow uses the exact value to match the measured plan.
+export function burnInputVsize(address) {
+  if (/^(bc|tb|bcrt)1p/i.test(address)) return 57.5;
+  if (/^(bc|tb|bcrt)1q/i.test(address)) return 68;
+  if (/^[23]/.test(address)) return 91;
+  return 148;
+}
+
+// Cost in vB to spend one clean output later (used by the planner's net).
+export function spendVsizeForAddress(address) {
+  if (/^(bc|tb|bcrt)1p/i.test(address)) return 57.5;
+  if (/^(bc|tb|bcrt)1q/i.test(address)) return 68;
+  if (/^[23]/.test(address)) return 91;
+  return 148;
+}
+
+// An OP_RETURN output with an empty script (0x6a): 8 value + 1 len + 1 script.
+export const BURN_OUTPUT_VSIZE = 10;
+export const BURN_SCRIPT_HEX = "6a";
+
+// Build a burn-reclaim PSBT: each extracted coin gets an OP_RETURN (1 sat, script
+// 6a) that takes its inscribed sat, followed by a clean output (value - 1) to the
+// payment address. Tail coins have no output: their sats pay the fee.
+export async function buildBurnReclaimPsbt({ inputs, paymentAddress, outputs: planned, feeRate, network = "mainnet" }) {
+  const { btc } = await engine();
+  const net = netOf(btc, network);
+  const rate = Math.max(1, Math.min(10000, Number(feeRate) || 1));
+  if (!Array.isArray(inputs) || !inputs.length) throw new Error("Select at least one UTXO.");
+  if (!Array.isArray(planned) || !planned.length) throw new Error("Missing output plan.");
+  let total = 0n;
+  let inVsize = 0;
+  const prepared = [];
+  for (const input of inputs) {
+    const value = BigInt(input.value);
+    if (value <= 0n) throw new Error("Invalid UTXO value.");
+    const dec = btc.Address(net).decode(input.address);
+    const script = btc.OutScript.encode(dec);
+    const tapInternalKey = dec.type === "tr" ? xonly(input.pubkey) : undefined;
+    const redeemScript = dec.type === "sh" ? p2shRedeemScript(btc, input.pubkey, net) : undefined;
+    prepared.push({ ...input, value, script, tapInternalKey, redeemScript });
+    total += value;
+    inVsize += burnInputVsize(input.address);
+  }
+  const outputs = [];
+  let spent = 0n;
+  let outVsize = 0;
+  for (const item of planned) {
+    const value = BigInt(item.value);
+    if (item.kind === "burn") {
+      if (value !== 1n) throw new Error("A burn output must be exactly 1 sat.");
+      outputs.push({ kind: "burn", script: BURN_SCRIPT_HEX, value: "1" });
+      spent += 1n;
+      outVsize += BURN_OUTPUT_VSIZE;
+    } else if (item.kind === "clean") {
+      if (!paymentAddress) throw new Error("The payment address is missing.");
+      if (value < BigInt(dustForAddress(paymentAddress))) throw new Error("A clean output would be below dust.");
+      outputs.push({ kind: "clean", address: paymentAddress, value: value.toString() });
+      spent += value;
+      outVsize += outputVsizeForAddress(paymentAddress);
+    } else {
+      throw new Error("Unknown output kind.");
+    }
+  }
+  const fee = total - spent;
+  const vsize = 11 + inVsize + outVsize;
+  const minFee = BigInt(Math.ceil(vsize * rate));
+  if (fee < minFee) throw new Error("The planned fee is below the selected rate.");
+  const tx = new btc.Transaction({ allowUnknownOutputs: true });
+  for (const input of prepared) {
+    tx.addInput({
+      txid: input.txid,
+      index: Number(input.vout),
+      sequence: 0xfffffffd,
+      witnessUtxo: { script: input.script, amount: input.value },
+      ...(input.tapInternalKey ? { tapInternalKey: input.tapInternalKey } : {}),
+      ...(input.redeemScript ? { redeemScript: input.redeemScript } : {}),
+    });
+  }
+  for (const output of outputs) {
+    if (output.kind === "burn") tx.addOutput({ script: fromHex(output.script), amount: 1n });
+    else tx.addOutputAddress(output.address, BigInt(output.value), net);
+  }
+  return {
+    psbtBase64: b64encode(tx.toPSBT(0)),
+    inputCount: prepared.length,
+    vsize,
+    fee: fee.toString(),
+    total: total.toString(),
+    outputs,
+    network,
+  };
+}
+
+// Build a multi-padding split PSBT: for each input, a keep output (546 sats,
+// inscription) to the ordinals address, then a clean output (value - 546) to the
+// payment address. The fee is taken from the last clean output by the planner.
+export async function buildPaddingSplitPsbt({ inputs, ordinalsAddress, paymentAddress, outputs: planned, feeRate, network = "mainnet" }) {
+  const { btc } = await engine();
+  const net = netOf(btc, network);
+  const rate = Math.max(1, Math.min(10000, Number(feeRate) || 1));
+  if (!Array.isArray(inputs) || !inputs.length) throw new Error("Select at least one UTXO.");
+  if (!Array.isArray(planned) || !planned.length) throw new Error("Missing output plan.");
+  if (!ordinalsAddress) throw new Error("The ordinals address is missing.");
+  if (!paymentAddress) throw new Error("The payment address is missing.");
+  let total = 0n;
+  let inVsize = 0;
+  const prepared = [];
+  for (const input of inputs) {
+    const value = BigInt(input.value);
+    if (value <= 0n) throw new Error("Invalid UTXO value.");
+    const dec = btc.Address(net).decode(input.address);
+    const script = btc.OutScript.encode(dec);
+    const tapInternalKey = dec.type === "tr" ? xonly(input.pubkey) : undefined;
+    const redeemScript = dec.type === "sh" ? p2shRedeemScript(btc, input.pubkey, net) : undefined;
+    prepared.push({ ...input, value, script, tapInternalKey, redeemScript });
+    total += value;
+    inVsize += inputVsizeForAddress(input.address);
+  }
+  const outputs = [];
+  let spent = 0n;
+  let outVsize = 0;
+  for (const item of planned) {
+    const value = BigInt(item.value);
+    if (item.kind === "keep") {
+      if (value !== INSCRIPTION_VALUE) throw new Error("A keep output must be exactly 546 sats.");
+      if (value < BigInt(dustForAddress(ordinalsAddress))) throw new Error("The postage is below the dust limit of the ordinals address.");
+      outputs.push({ kind: "keep", address: ordinalsAddress, value: value.toString() });
+      spent += value;
+      outVsize += outputVsizeForAddress(ordinalsAddress);
+    } else if (item.kind === "clean") {
+      if (value < BigInt(dustForAddress(paymentAddress))) throw new Error("A clean output would be below dust.");
+      outputs.push({ kind: "clean", address: paymentAddress, value: value.toString() });
+      spent += value;
+      outVsize += outputVsizeForAddress(paymentAddress);
+    } else {
+      throw new Error("Unknown output kind.");
+    }
+  }
+  const fee = total - spent;
+  const vsize = 11 + inVsize + outVsize;
+  const minFee = BigInt(Math.ceil(vsize * rate));
+  if (fee < minFee) throw new Error("The planned fee is below the selected rate.");
+  const tx = new btc.Transaction();
+  for (const input of prepared) {
+    tx.addInput({
+      txid: input.txid,
+      index: Number(input.vout),
+      sequence: 0xfffffffd,
+      witnessUtxo: { script: input.script, amount: input.value },
+      ...(input.tapInternalKey ? { tapInternalKey: input.tapInternalKey } : {}),
+      ...(input.redeemScript ? { redeemScript: input.redeemScript } : {}),
+    });
+  }
+  for (const output of outputs) tx.addOutputAddress(output.address, BigInt(output.value), net);
+  return {
+    psbtBase64: b64encode(tx.toPSBT(0)),
+    inputCount: prepared.length,
+    vsize,
+    fee: fee.toString(),
+    total: total.toString(),
+    outputs,
+    network,
+  };
+}
+
+// Broadcast a reclaim transaction and report whether it was accepted, rejected,
+// or uncertain. "Nothing was spent" is only safe when every endpoint gave a
+// definitive rejection and the txid is not in any mempool.
+export async function broadcastReclaim(rawHex, network = "mainnet", txid = "", { burn = false } = {}) {
+  const { mempools } = netConfig(network);
+  const send = async (base) => {
+    if (burn) {
+      // OP_RETURN outputs with a value are rejected by POST /tx (maxburnamount).
+      // The package endpoint accepts them with an explicit 1-sat burn limit.
+      const res = await fetch(`${base}/txs/package?maxfeerate=0.1&maxburnamount=0.00000001`, {
+        method: "POST",
+        headers: { "Content-Type": "text/plain" },
+        body: JSON.stringify([rawHex]),
+        signal: AbortSignal.timeout(20000),
+      });
+      const text = (await res.text()).trim();
+      if (res.status >= 500) return { ok: false, status: res.status, error: text || `HTTP ${res.status}`, uncertain: true };
+      if (!res.ok) return { ok: false, status: res.status, error: text || `HTTP ${res.status}` };
+      let data;
+      try {
+        data = JSON.parse(text);
+      } catch {
+        return { ok: false, status: res.status, error: "Unreadable response from the mempool.", uncertain: true };
+      }
+      if (!data || typeof data !== "object") {
+        return { ok: false, status: res.status, error: "Unreadable response from the mempool.", uncertain: true };
+      }
+      const results = data["tx-results"] && typeof data["tx-results"] === "object" ? data["tx-results"] : {};
+      let entry = null;
+      for (const value of Object.values(results)) {
+        if (value && typeof value === "object" && String(value.txid || "") === String(txid)) {
+          entry = value;
+          break;
+        }
+      }
+      const packageMsg = data.package_msg;
+      if (packageMsg === "success" && entry && !entry.error) return { ok: true, txid };
+      if (packageMsg === "success" && !entry) {
+        return { ok: false, status: res.status, error: "Transaction not found in the package response.", uncertain: true };
+      }
+      const error = entry?.error
+        || (packageMsg && packageMsg !== "success" ? packageMsg : "")
+        || data.error
+        || "Transaction rejected.";
+      return { ok: false, status: res.status, error: String(error) };
+    }
+    const res = await fetch(`${base}/tx`, {
+      method: "POST",
+      headers: { "Content-Type": "text/plain" },
+      body: rawHex,
+      signal: AbortSignal.timeout(20000),
+    });
+    const text = (await res.text()).trim();
+    if (res.ok) return { ok: true, txid: txid || text };
+    if (/already|txn-already-known|already in block chain/i.test(text)) return { ok: true, txid: txid || text };
+    return { ok: false, status: res.status, error: text || `HTTP ${res.status}` };
+  };
+  const results = await Promise.allSettled(mempools.map(send));
+  const accepted = results.find((r) => r.status === "fulfilled" && r.value.ok);
+  if (accepted) return { accepted: true, txid: accepted.value.txid || txid };
+  if (txid) {
+    const seen = await Promise.allSettled(mempools.map(async (base) => {
+      const res = await fetch(`${base}/tx/${encodeURIComponent(txid)}`, { signal: AbortSignal.timeout(10000) });
+      return res.ok;
+    }));
+    if (seen.some((r) => r.status === "fulfilled" && r.value)) return { accepted: true, txid };
+  }
+  const errors = [];
+  for (const r of results) {
+    const message = r.status === "fulfilled" ? r.value.error : (r.reason?.message || "network error");
+    if (message && !errors.includes(message)) errors.push(message);
+  }
+  const uncertain = results.some((r) => r.status === "rejected" || (r.status === "fulfilled" && (r.value.uncertain || r.value.status >= 500)));
+  return { accepted: false, uncertain, errors };
 }
 
 // --- network helpers ---
