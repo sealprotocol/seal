@@ -48,6 +48,10 @@ def fetch(url, timeout=40, headers=None, tries=4):
     raise RuntimeError(url) from last
 
 
+def media_type(value):
+    return str(value or "").split(";", 1)[0].strip().lower()
+
+
 def tokens(script):
     out = []
     index = 0
@@ -147,11 +151,13 @@ def seals_in(tx, tip):
             except ValueError:
                 continue
             for content_type, body in envelopes(script):
-                if not str(content_type).startswith("text/plain"):
+                if media_type(content_type) != "text/plain":
                     continue
-                if not 6 <= len(body) <= 16:
+                try:
+                    text = body.decode("utf-8")
+                except UnicodeDecodeError:
                     continue
-                match = TEXT.fullmatch(body.decode("utf-8", "replace"))
+                match = TEXT.fullmatch(text)
                 if not match:
                     continue
                 height = int(match.group(1))
@@ -244,7 +250,7 @@ def event_body(item):
 def seal_from_event(item, tip):
     if not isinstance(item, dict) or item.get("isTransfer"):
         return None
-    if not str(item.get("contentType") or "").startswith("text/plain"):
+    if media_type(item.get("contentType")) != "text/plain":
         return None
     body = item.get("contentBody")
     if not isinstance(body, str) or not body:
@@ -252,7 +258,6 @@ def seal_from_event(item, tip):
         body = event_body(item)
     if not isinstance(body, str):
         return None
-    body = body.replace("\r\n", "\n").replace("\r", "\n")
     match = TEXT.fullmatch(body)
     if not match:
         return None

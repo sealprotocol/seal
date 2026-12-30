@@ -10,7 +10,7 @@ The exact measures are in the [specification](../specification.md). `glyph.js` i
 
 ## The text
 
-Content type `text/plain;charset=utf-8`. The body is UTF-8 and matches this, and nothing else:
+The full rule is in the [specification](../specification.md). It is the single source of truth. Content type `text/plain` (case-insensitive, parameters after `;` ignored). The body is UTF-8 and matches this, and nothing else:
 
 ```
 ^(0|[1-9][0-9]*)\.seal\n?$
